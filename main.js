@@ -80,6 +80,7 @@ const ROUTES = {
     gpx: '/pornichet-croisic.gpx',
     maxPts: 4000,
     villages: '/croisic-villages.json',
+    cullSigns: true,
     dem: { meta: '/coast-croisic.json', bin: '/coast-croisic-dem.bin' },
     preload: (meta) => preloadCoast(meta),
     setupTerrain: (scene, track, dem, extra) => buildCoastTerrain(scene, track, dem, extra),
@@ -89,12 +90,14 @@ const ROUTES = {
       console.log('Verges recoloured:', recolorVerges(scene));
       const town = addCoastTown(scene, track, terrain); const { debug: townDbg, ...townLog } = town;
       if (localStorage.getItem('vv.debug') === '1') window._town = townDbg;
+      (window._coastUpdaters = window._coastUpdaters || []).push(town.update);
       console.log('Town:', JSON.stringify(townLog));
       const granite = addGraniteCoast(scene, track, terrain);
-      window._coastUpdaters = [granite.update];
+      (window._coastUpdaters = window._coastUpdaters || []).push(granite.update);
       if (localStorage.getItem('vv.debug') === '1') window._granite = granite;
       console.log('Granite:', JSON.stringify({ items: granite.items, counts: granite.counts, chunks: granite.chunks, meshes: granite.meshes, trisHero: granite.trisHero, trisNear: granite.trisNear, trisFar: granite.trisFar }));
-      console.log('Trees:', addCoastVegetation(scene, track, terrain), 'instances');
+      const veg = addCoastVegetation(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(veg.update);
+      console.log('Trees:', JSON.stringify({ pines: veg.pines, shrubs: veg.shrubs }), 'instances');
     },
     zoneColors: COAST_ZONE_COLORS
   }
@@ -844,7 +847,12 @@ function loadRoute() {
         })
         .then(villagesData => {
           console.log(`Village data loaded: ${villagesData.length} entries`);
+          const beforeSigns = new Set(scene.children);
           villageSigns = placeVillageSigns(scene, track, villagesData, terrain.heightAt);
+          if (route.cullSigns) {   // perf (côte) : panneaux masqués au-delà de 400 m
+            const added = scene.children.filter((c) => !beforeSigns.has(c));
+            (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { for (const g of added) g.visible = Math.hypot(g.position.x - cam.position.x, g.position.z - cam.position.z) < 400; });
+          }
           console.log(`Placed ${villageSigns.length} village signs`);
           resetSignAnnouncements(villageSigns);
         })

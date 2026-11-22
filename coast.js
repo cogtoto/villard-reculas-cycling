@@ -267,7 +267,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ind); g.computeBoundingSphere();
     tris += ind.length / 3;
-    const m = new THREE.Mesh(g, landMat); m.receiveShadow = true; land.add(m);
+    const m = new THREE.Mesh(g, landMat); m.receiveShadow = true; m.userData.cat = 'terrain'; land.add(m);
   }
   scene.add(land);
   console.log(`Coast terrain: ${SX}x${SZ} cells of ${cellX.toFixed(1)} m, ${fine.reduce((a, b) => a + b, 0)}/${TX * TZ} fine tiles, ${tris} triangles`);
@@ -431,7 +431,7 @@ function instChunks(scene, geo, mat, items, fill, cast = true) {
     list.forEach((it, i) => fill(im, i, it));
     im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere(); im.castShadow = cast; im.receiveShadow = true;
-    scene.add(im); meshes.push(im);
+    im.userData.cat = 'veg'; scene.add(im); meshes.push(im);
   }
   return meshes;
 }
@@ -536,21 +536,24 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
   const leafMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
   pines.forEach((p) => { p.h = 8 + rand() * 6; p.tx = (rand() - 0.5) * 0.12; p.tz = (rand() - 0.5) * 0.12; p.r = rand() * 6; p.c = (rand() - 0.5) * 0.08; });
-  instChunks(scene, trunk, trunkMat, pines, (im, i, p) => {
+  const vegT = instChunks(scene, trunk, trunkMat, pines, (im, i, p) => {
     q.setFromEuler(e.set(p.tx, 0, p.tz));
     im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.2, p.z), q, new THREE.Vector3(p.s, p.h * p.s, p.s)));
   });
-  instChunks(scene, crown, leafMat, pines, (im, i, p) => {
+  const vegC = instChunks(scene, crown, leafMat, pines, (im, i, p) => {
     q.setFromEuler(e.set(0, p.r, 0));
     im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y + p.h * p.s, p.z), q, new THREE.Vector3(4.2 * p.s, 3 * p.s, 3.8 * p.s)));
     im.setColorAt(i, c.setHex(0x2f5a2a).offsetHSL(0, 0, p.c));
   });
-  instChunks(scene, bush, leafMat, shrubs, (im, i, p) => {
+  const vegB = instChunks(scene, bush, leafMat, shrubs, (im, i, p) => {
     q.setFromEuler(e.set(0, rand() * 6, 0));
     im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.3, p.z), q, new THREE.Vector3(2.2 * p.s, 1.8 * p.s, 2 * p.s)));
     im.setColorAt(i, c.setHex(rand() < 0.3 ? 0x7f9a5a : 0x4c7a3c).offsetHSL(0, 0, (rand() - 0.5) * 0.08));
   });
-  return { pines: pines.length, shrubs: shrubs.length };
+  // perf : troncs < 500 m, houppiers / arbustes < 2,5 km ; ombres des seuls lots proches
+  const all = [...vegT.map((m) => [m, 500]), ...vegC.map((m) => [m, 2500]), ...vegB.map((m) => [m, 1200])];
+  const update = (cam) => { for (const [m, D] of all) { const c = m.boundingSphere.center, r = m.boundingSphere.radius; const d = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) - r; m.visible = d < D; m.castShadow = d < 60; } };
+  return { pines: pines.length, shrubs: shrubs.length, update };
 }
 
 // Bas-côtés : trottoir/promenade clair plutôt que l'herbe (villes et front de mer)

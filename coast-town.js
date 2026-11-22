@@ -5,6 +5,7 @@
 // colombages anglo-normands (La Baule), immeubles, entrepôt (criée), église. Fenêtres / volets / portes procéduraux en shader.
 import * as THREE from 'three';
 import { makeRoofGeometry } from './decor.js';
+import { bakeMerged, withNearCollapse, nearUniforms } from './lod-ring.js';
 
 let seed = 99;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -110,20 +111,64 @@ function roofMaterial() {
   return m;
 }
 
-// lots instanciés de 600 m, avec attribut de style par instance
-function chunked(scene, baseGeo, mat, items, fill, { cast = true, styleOf = null, C = 600 } = {}) {
-  const groups = new Map(); let calls = 0;
-  for (const it of items) { const k = `${Math.floor(it.x / C)},${Math.floor(it.z / C)}`; (groups.get(k) || groups.set(k, []).get(k)).push(it); }
-  for (const list of groups.values()) {
-    const geo = styleOf ? baseGeo.clone() : baseGeo;
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
-    if (styleOf) { const a = new Float32Array(list.length * 4); list.forEach((it, i) => a.set(styleOf(it), i * 4)); geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(a, 4)); }
-    list.forEach((it, i) => fill(im, i, it));
-    im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    im.computeBoundingSphere(); im.castShadow = cast; im.receiveShadow = true;
-    scene.add(im); calls++;
+// Enregistrement des familles d'objets (matrice + couleur par objet) ; construit ensuite en « anneau » (voir lod-ring.js)
+let REG = [];
+function chunked(scene, baseGeo, mat, items, fill, opts = {}) {
+  const mats = new Array(items.length), cols = new Array(items.length);
+  const fake = { setMatrixAt: (i, m) => { mats[i] = m.clone(); }, setColorAt: (i, c) => { cols[i] = c.clone(); } };
+  items.forEach((it, i) => fill(fake, i, it));
+  REG.push({ geo: baseGeo, mat, items, mats, cols, styles: opts.styleOf ? items.map(opts.styleOf) : null, cast: opts.cast !== false, far: opts.far !== false });
+  return 0;
+}
+
+function buildRing(scene, NEAR_R = 350) {
+  const U = nearUniforms(), C = 800, HG = 50;
+  const farMat = withNearCollapse(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), U, 'town');
+  // lointain : un maillage fusionné par carré de 800 m (toutes familles)
+  const chunks = new Map(); let calls = 0;
+  REG.forEach((R, ri) => { if (!R.far) return; R.mats.forEach((m, i) => { const k = `${Math.floor(m.elements[12] / C)},${Math.floor(m.elements[14] / C)}`; (chunks.get(k) || chunks.set(k, []).get(k)).push([ri, i]); }); });
+  const far = [];
+  for (const [k, list] of chunks) {
+    const geo = bakeMerged(list, ([ri]) => REG[ri].geo, ([ri, i]) => REG[ri].mats[i], ([ri, i]) => REG[ri].cols[i] || new THREE.Color(1, 1, 1));
+    const mesh = new THREE.Mesh(geo, farMat); mesh.receiveShadow = true; mesh.userData.cat = 'town'; scene.add(mesh); calls++;
+    const [a, b] = k.split(',').map(Number); far.push({ mesh, cx: (a + 0.5) * C, cz: (b + 0.5) * C });
   }
-  return calls;
+  // proche : une InstancedMesh par famille, capacité = densité max dans un rayon NEAR_R
+  const grid = new Map();
+  REG.forEach((R, ri) => R.mats.forEach((m, i) => { const k = `${Math.floor(m.elements[12] / HG)},${Math.floor(m.elements[14] / HG)}`; (grid.get(k) || grid.set(k, []).get(k)).push([ri, i]); }));
+  const RG = Math.ceil(NEAR_R / HG) + 1, cap = REG.map(() => 1);
+  for (const k of grid.keys()) { const [gx, gz] = k.split(',').map(Number), n = REG.map(() => 0);
+    for (let a = -RG; a <= RG; a++) for (let b = -RG; b <= RG; b++) { const l = grid.get(`${gx + a},${gz + b}`); if (l) for (const [ri] of l) n[ri]++; }
+    n.forEach((v, ri) => { cap[ri] = Math.max(cap[ri], v); }); }
+  const near = REG.map((R, ri) => {
+    const geo = R.styles ? R.geo.clone() : R.geo;
+    const im = new THREE.InstancedMesh(geo, R.mat, cap[ri]); im.count = 0; im.visible = false; im.frustumCulled = false;
+    im.castShadow = R.cast; im.receiveShadow = true; im.userData.cat = 'town';
+    if (R.styles) { im.aStyle = new THREE.InstancedBufferAttribute(new Float32Array(cap[ri] * 4), 4); geo.setAttribute('aStyle', im.aStyle); }
+    scene.add(im); calls++; return im;
+  });
+  let lx = 1e9, lz = 1e9;
+  const update = (cam) => {
+    const px = cam.position.x, pz = cam.position.z;
+    for (const f of far) f.mesh.visible = Math.hypot(px - f.cx, pz - f.cz) - C * 0.71 < 4500;
+    if (Math.hypot(px - lx, pz - lz) < 25) return;
+    lx = px; lz = pz;
+    near.forEach((im) => { im.count = 0; });
+    const cx = Math.floor(px / HG), cz = Math.floor(pz / HG), R0 = Math.ceil(NEAR_R / HG);
+    for (let a = -R0; a <= R0; a++) for (let b = -R0; b <= R0; b++) {
+      const l = grid.get(`${cx + a},${cz + b}`); if (!l) continue;
+      for (const [ri, i] of l) {
+        const R = REG[ri], m = R.mats[i]; if (Math.hypot(m.elements[12] - px, m.elements[14] - pz) >= NEAR_R) continue;
+        const im = near[ri]; if (im.count >= cap[ri]) continue;
+        im.setMatrixAt(im.count, m); if (R.cols[i]) im.setColorAt(im.count, R.cols[i]);
+        if (R.styles) im.aStyle.array.set(R.styles[i], im.count * 4);
+        im.count++;
+      }
+    }
+    near.forEach((im) => { im.visible = im.count > 0; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; if (im.aStyle) im.aStyle.needsUpdate = true; });
+    U.c.value.set(px, pz); U.r.value = NEAR_R;
+  };
+  return { update, calls, farChunks: far.length };
 }
 
 function boatGeometry(sail) {
@@ -179,6 +224,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     return Math.sqrt(best); };
 
   // ---- bâtiments
+  REG = [];
   const list = [];
   for (const [lat, lon, w, l, ang, h, d, u1, nat] of T.assets.buildings) {
     if (d > maxDist) continue;
@@ -241,14 +287,14 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   }
   const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
   const plain = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-  res.calls += chunked(scene, box, plain, chim, (im, i, c) => { q.setFromAxisAngle(up, c.ang); im.setMatrixAt(i, m.compose(V(c.x, c.y, c.z), q, V(0.7, c.h, 1.1))); im.setColorAt(i, c.col); }, { cast: false });
-  res.calls += chunked(scene, box, plain, dorm, (im, i, d) => { q.setFromAxisAngle(up, d.ang); im.setMatrixAt(i, m.compose(V(d.x, d.y, d.z), q, V(d.s, d.s * 1.05, d.s * 1.3))); im.setColorAt(i, d.col); }, { cast: false });
-  res.calls += chunked(scene, roofGeo, roofMat, dorm, (im, i, d) => { q.setFromAxisAngle(up, d.ang + Math.PI / 2); im.setMatrixAt(i, m.compose(V(d.x, d.y + d.s * 1.05, d.z), q, V(d.s * 1.35, d.s * 0.7, d.s * 1.15))); im.setColorAt(i, d.roof); }, { cast: false });
+  res.calls += chunked(scene, box, plain, chim, (im, i, c) => { q.setFromAxisAngle(up, c.ang); im.setMatrixAt(i, m.compose(V(c.x, c.y, c.z), q, V(0.7, c.h, 1.1))); im.setColorAt(i, c.col); }, { cast: false, far: false });
+  res.calls += chunked(scene, box, plain, dorm, (im, i, d) => { q.setFromAxisAngle(up, d.ang); im.setMatrixAt(i, m.compose(V(d.x, d.y, d.z), q, V(d.s, d.s * 1.05, d.s * 1.3))); im.setColorAt(i, d.col); }, { cast: false, far: false });
+  res.calls += chunked(scene, roofGeo, roofMat, dorm, (im, i, d) => { q.setFromAxisAngle(up, d.ang + Math.PI / 2); im.setMatrixAt(i, m.compose(V(d.x, d.y + d.s * 1.05, d.z), q, V(d.s * 1.35, d.s * 0.7, d.s * 1.15))); im.setColorAt(i, d.roof); }, { cast: false, far: false });
   res.houses = list.length; res.chimneys = chim.length; res.dormers = dorm.length;
   res.styles = list.reduce((a, b) => { a[b.st] = (a[b.st] || 0) + 1; return a; }, {});
 
   // ---- clochers IGN (tour granit + flèche) et phare du Tréhic
-  const tall = new THREE.Group(); scene.add(tall);
+  const tall = new THREE.Group(); tall.userData.cat = 'town'; scene.add(tall);
   const granite = new THREE.MeshStandardMaterial({ color: 0x9d968a, roughness: 0.9 });
   const spireMat = new THREE.MeshStandardMaterial({ color: 0x8c877e, roughness: 0.85 });
   res.spires = 0;
@@ -270,6 +316,11 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     for (const o of [shaft, gal, lan, cap]) { o.castShadow = true; tall.add(o); }
   }
 
+  { // fusion clochers + phare : 1 appel de rendu
+    const kids = [...tall.children]; kids.forEach((o) => o.updateMatrix());
+    const geo = bakeMerged(kids, (o) => o.geometry, (o) => o.matrix, (o) => o.material.color);
+    tall.clear(); const mm = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })); mm.castShadow = true; mm.receiveShadow = true; tall.add(mm);
+  }
   // ---- quais / murs IGN (granit appareillé, pied mouillé) + jetée du Tréhic
   const quays = [];
   for (const s of segs) {
@@ -355,6 +406,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   res.boats = boats.length;
   res.debug = { huts, boats, list };
 
+  const ring = buildRing(scene); res.calls = ring.calls; res.farChunks = ring.farChunks; res.update = ring.update;
   T.houses = list;
   const occ = new Set(), G = 6;
   for (const b of list) { const r = Math.ceil(Math.max(b.w, b.l) / 2 / G) + 1; const cx = Math.floor(b.x / G), cz = Math.floor(b.z / G); for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) occ.add(`${cx + i},${cz + j}`); }

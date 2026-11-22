@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
 import { mergeVertices, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bakeMerged, withNearCollapse, nearUniforms } from './lod-ring.js';
 
 const PN = new ImprovedNoise();
 let seed = 11;
@@ -122,6 +123,7 @@ function buildShape(kind, sd, detail) {
 
 function graniteMaterial(SEA, cliff = false) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
+  m.customProgramCacheKey = () => (cliff ? 'granite-cliff' : 'granite');   // (c3 : sans clé, falaise et rochers partageaient le même programme)
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uSea = { value: SEA };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRW; varying vec3 vRN;')
@@ -239,78 +241,73 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
       items.push({ kind: 'boulder', v: Math.floor(rand() * 3), small: s < 1.1, x: jx, z: jz, y: g - s * 0.12, sx: s * 2, sy: s * 2, sz: s * 2, r: rand() * 6.28 });
     }
   }
-  // instanciation par carrés de 300 m × forme × LOD (moyen / loin) + « héros » détaillés dynamiques (< 60 m)
-  const mat = graniteMaterial(SEA), cliffMat = graniteMaterial(SEA, true), C = 300, chunks = new Map();
-  const cliffGeos = new Set(shapes.cliff.flatMap((sh) => [sh.hero, sh.near, sh.far])), matFor = (g) => (cliffGeos.has(g) ? cliffMat : mat);
-  for (const it of items) {
-    const k = `${Math.floor(it.x / C)},${Math.floor(it.z / C)}`;
-    if (!chunks.has(k)) chunks.set(k, { cx: (Math.floor(it.x / C) + 0.5) * C, cz: (Math.floor(it.z / C) + 0.5) * C, groups: new Map() });
-    const gk = `${it.kind}:${it.v}:${it.small ? 1 : 0}`, grp = chunks.get(k).groups;
-    (grp.get(gk) || grp.set(gk, []).get(gk)).push(it);
-  }
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+  // LOD « anneau » (perf Pavilion) : < 60 m héros détaillés (ombres), < 180 m instanciés moyens,
+  // au-delà un maillage fusionné par carré de 600 m (gros blocs jusqu'à 3,5 km, petits jusqu'à 1,3 km).
+  const U = nearUniforms();
+  const mat = graniteMaterial(SEA), cliffMat = graniteMaterial(SEA, true);
+  const farMat = withNearCollapse(graniteMaterial(SEA), U, 'rock'), farCliffMat = withNearCollapse(graniteMaterial(SEA, true), U, 'rockc');
+  const isCliff = (it) => it.kind === 'cliff';
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
   const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.04, 0.99, 0.92), new THREE.Color(0.95, 0.96, 0.98), new THREE.Color(1.07, 0.96, 0.86), new THREE.Color(1.18, 0.9, 0.72)];   // + granit rouillé (Le Pouliguen)
   for (const it of items) {
     seed = Math.floor(Math.abs(it.x * 13 + it.z * 7)) % 2147483646 + 1;
     q.setFromEuler(e.set((rand() - 0.5) * 0.25, it.r, (rand() - 0.5) * 0.25));
     it.m = new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z), q.clone(), new THREE.Vector3(it.sx, it.sy, it.sz));
     it.c = col.copy(tint[Math.floor(rand() * 5)]).multiplyScalar(0.92 + rand() * 0.14).clone();
-    it.slots = [];
   }
-  const lods = []; let calls = 0;
-  const mk = (geo, list, n = list.length) => {
-    const im = new THREE.InstancedMesh(geo, matFor(geo), n);
-    list.forEach((it, i) => { im.setMatrixAt(i, it.m); im.setColorAt(i, it.c); });
-    im.computeBoundingSphere(); im.receiveShadow = true; im.castShadow = false; im.visible = false;
-    scene.add(im); calls++; return im;
-  };
-  for (const ch of chunks.values()) {
-    const entry = { cx: ch.cx, cz: ch.cz, near: [], far: [], farMax: [], small: [] };
-    for (const [gk, list] of ch.groups) {
-      const [kind, v, small] = gk.split(':'); const sh = shapes[kind][+v];
-      if (small === '1') { entry.small.push(mk(sh.far, list)); continue; }
-      const nm = mk(sh.near, list), fm = mk(sh.far, list);
-      list.forEach((it, i) => it.slots.push([nm, i], [fm, i]));
-      entry.near.push(nm); entry.far.push(fm); entry.farMax.push(kind === 'boulder' ? 600 : kind === 'massif' || kind === 'cliff' ? 3500 : 1800);
+  let calls = 0;
+  const C = 600, chunks = new Map();
+  for (const it of items) { if (it.small) continue; const k = `${Math.floor(it.x / C)},${Math.floor(it.z / C)}`; if (!chunks.has(k)) chunks.set(k, { cx: (Math.floor(it.x / C) + 0.5) * C, cz: (Math.floor(it.z / C) + 0.5) * C, big: [], small: [] }); chunks.get(k)[['massif', 'cliff', 'slab', 'tor'].includes(it.kind) ? 'big' : 'small'].push(it); }
+  const far = [];
+  for (const ch of chunks.values()) for (const [key, maxD] of [['big', 3500], ['small', 1300]]) {
+    for (const cl of [false, true]) {
+      const list = ch[key].filter((it) => isCliff(it) === cl); if (!list.length) continue;
+      const geo = bakeMerged(list, (it) => shapes[it.kind][it.v].far, (it) => it.m, (it) => it.c);
+      const mesh = new THREE.Mesh(geo, cl ? farCliffMat : farMat); mesh.receiveShadow = true; mesh.userData.cat = 'rock';
+      scene.add(mesh); calls++; far.push({ mesh, cx: ch.cx, cz: ch.cz, maxD });
     }
-    lods.push(entry);
   }
-  // héros : maillages détaillés partagés, remplis avec les blocs proches de la caméra
-  const HERO_R = 60, CAP = 96, heroes = new Map();
-  for (const kind of Object.keys(shapes)) shapes[kind].forEach((sh, v) => {
-    const im = new THREE.InstancedMesh(sh.hero, matFor(sh.hero), CAP); im.count = 0; im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
-    scene.add(im); calls++; heroes.set(`${kind}:${v}`, im);
-  });
+  // anneaux dynamiques : une InstancedMesh par forme (capacité = densité max observée)
   const grid = new Map(), HG = 50;
-  for (const it of items) if (!it.small) { const k = `${Math.floor(it.x / HG)},${Math.floor(it.z / HG)}`; (grid.get(k) || grid.set(k, []).get(k)).push(it); }
-  let heroSet = [];
+  for (const it of items) { const k = `${Math.floor(it.x / HG)},${Math.floor(it.z / HG)}`; (grid.get(k) || grid.set(k, []).get(k)).push(it); }
+  const NEAR_R = 180, HERO_R = 60, RG = Math.ceil(NEAR_R / HG) + 1;
+  const capN = new Map(), capH = new Map();
+  for (const [k] of grid) {
+    const [gx, gz] = k.split(',').map(Number), cn = new Map(), ch2 = new Map();
+    for (let a = -RG; a <= RG; a++) for (let b = -RG; b <= RG; b++) { const l = grid.get(`${gx + a},${gz + b}`); if (!l) continue;
+      for (const it of l) { const sk = `${it.kind}:${it.v}:${it.small ? 1 : 0}`; cn.set(sk, (cn.get(sk) || 0) + 1); if (Math.abs(a) <= 2 && Math.abs(b) <= 2) ch2.set(sk, (ch2.get(sk) || 0) + 1); } }
+    for (const [sk, n] of cn) capN.set(sk, Math.max(capN.get(sk) || 0, n));
+    for (const [sk, n] of ch2) capH.set(sk, Math.max(capH.get(sk) || 0, n));
+  }
+  const nearM = new Map(), heroM = new Map();
+  for (const [sk, n] of capN) {
+    const [kind, v, small] = sk.split(':'), sh = shapes[kind][+v], cl = kind === 'cliff';
+    const nm = new THREE.InstancedMesh(small === '1' ? sh.far : sh.near, cl ? cliffMat : mat, n); nm.count = 0; nm.visible = false; nm.frustumCulled = false; nm.receiveShadow = true; nm.userData.cat = 'rock';
+    scene.add(nm); calls++; nearM.set(sk, nm);
+    if (small !== '1') { const hm = new THREE.InstancedMesh(sh.hero, cl ? cliffMat : mat, capH.get(sk) || 1); hm.count = 0; hm.visible = false; hm.frustumCulled = false; hm.castShadow = true; hm.receiveShadow = true; hm.userData.cat = 'rock'; scene.add(hm); calls++; heroM.set(sk, hm); }
+  }
+  let lastX = 1e9, lastZ = 1e9;
   const update = (cam) => {
     const px = cam.position.x, pz = cam.position.z;
-    for (const L of lods) {
-      const d = Math.hypot(px - L.cx, pz - L.cz) - C * 0.71;
-      L.near.forEach((im) => { im.visible = d < 220; });
-      L.far.forEach((im, i) => { im.visible = d >= 220 && d < L.farMax[i]; });
-      for (const im of L.small) im.visible = d < 150;
-    }
-    // restaurer les anciens héros dans leurs lots
-    const touched = new Set();
-    for (const it of heroSet) for (const [im, i] of it.slots) { im.setMatrixAt(i, it.m); touched.add(im); }
-    heroSet = [];
-    for (const im of heroes.values()) im.count = 0;
-    const cx = Math.floor(px / HG), cz = Math.floor(pz / HG), R = Math.ceil(HERO_R / HG);
+    for (const f of far) f.mesh.visible = Math.hypot(px - f.cx, pz - f.cz) - C * 0.71 < f.maxD;
+    if (Math.hypot(px - lastX, pz - lastZ) < 12) return;
+    lastX = px; lastZ = pz;
+    for (const im of nearM.values()) im.count = 0;
+    for (const im of heroM.values()) im.count = 0;
+    const cx = Math.floor(px / HG), cz = Math.floor(pz / HG), R = Math.ceil(NEAR_R / HG);
     for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) {
       const l = grid.get(`${cx + a},${cz + b}`); if (!l) continue;
       for (const it of l) {
-        if (Math.hypot(it.x - px, it.z - pz) > HERO_R + it.sx) continue;
-        const h = heroes.get(`${it.kind}:${it.v}`); if (h.count >= CAP) continue;
-        h.setMatrixAt(h.count, it.m); h.setColorAt(h.count, it.c); h.count++;
-        for (const [im, i] of it.slots) { im.setMatrixAt(i, ZERO); touched.add(im); }
-        heroSet.push(it);
+        const d = Math.hypot(it.x - px, it.z - pz); if (d >= NEAR_R) continue;
+        const sk = `${it.kind}:${it.v}:${it.small ? 1 : 0}`;
+        const im = d < HERO_R + it.sx && heroM.has(sk) && heroM.get(sk).count < heroM.get(sk).instanceMatrix.count ? heroM.get(sk) : nearM.get(sk);
+        if (im.count >= im.instanceMatrix.count) continue;
+        im.setMatrixAt(im.count, it.m); im.setColorAt(im.count, it.c); im.count++;
       }
     }
-    for (const im of touched) im.instanceMatrix.needsUpdate = true;
-    for (const h of heroes.values()) { h.instanceMatrix.needsUpdate = true; if (h.instanceColor) h.instanceColor.needsUpdate = true; }
+    for (const im of [...nearM.values(), ...heroM.values()]) { im.visible = im.count > 0; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
+    U.c.value.set(px, pz); U.r.value = NEAR_R;     // le fusionné escamote exactement ce que l'anneau affiche
   };
   const counts = items.reduce((a, it) => { const k = it.small ? 'pebble' : it.kind; a[k] = (a[k] || 0) + 1; return a; }, {});
-  return { all: items, items: items.length, counts, chunks: lods.length, meshes: calls, update, trisHero: shapes.chaos[0].hero.index.count / 3, trisNear: shapes.chaos[0].near.index.count / 3, trisFar: shapes.chaos[0].far.index.count / 3 };
+  return { all: items, items: items.length, counts, chunks: chunks.size, meshes: calls, update, trisHero: shapes.chaos[0].hero.index.count / 3, trisNear: shapes.chaos[0].near.index.count / 3, trisFar: shapes.chaos[0].far.index.count / 3 };
 }

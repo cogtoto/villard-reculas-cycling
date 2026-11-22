@@ -1,6 +1,7 @@
 // Vélo route aéro carbone noir (logo VAN RYSEL) + cycliste animé (pédalage IK) — Three.js pur, ~40 meshes.
 // Repère local : +Z = avant, +Y = haut, X = latéral. Unités : mètres.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const V = (y, z, x = 0) => new THREE.Vector3(x, y, z);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -150,6 +151,9 @@ export function createRider() {
     crank.rotation.x = -crankA;
   }
   pose();
+  // perf (PC faibles) : fusion des pièces fixes par matériau, à l'identique visuellement (~113 -> ~40 appels de rendu)
+  const animated = new Set(legs.flatMap((l) => [l.thigh, l.knee, l.shin, l.sock, l.shoe]));
+  mergeStatic(group, animated); for (const w of wheels) mergeStatic(w); mergeStatic(crank);
 
   return {
     group,
@@ -159,4 +163,22 @@ export function createRider() {
       pose();
     },
   };
+}
+
+function mergeStatic(parent, exclude = new Set()) {
+  const byMat = new Map();
+  for (const c of parent.children) {
+    if (!c.isMesh || exclude.has(c) || c.material.transparent) continue;
+    (byMat.get(c.material) || byMat.set(c.material, []).get(c.material)).push(c);
+  }
+  for (const [mat, list] of byMat) {
+    if (list.length < 2) continue;
+    const geos = list.map((m) => { m.updateMatrix(); const g = m.geometry.clone(); g.applyMatrix4(m.matrix); return g.index ? g : g; });
+    let merged;
+    try { merged = mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)), false); } catch { merged = null; }
+    if (!merged) continue;
+    const mm = new THREE.Mesh(merged, mat); mm.castShadow = list.some((m) => m.castShadow); mm.receiveShadow = list.some((m) => m.receiveShadow);
+    for (const m of list) parent.remove(m);
+    parent.add(mm);
+  }
 }
