@@ -196,6 +196,21 @@ function boatGeometry(sail) {
   out.computeVertexNormals();
   return out;
 }
+function hipRoofGeometry(r = 0.22) {   // toit en croupe : faîtage court le long de x
+  const v = [-.5,0,-.5, .5,0,-.5, .5,0,.5, -.5,0,.5, -r,1,0, r,1,0];
+  const tri = [0,4,5, 0,5,1, 3,2,5, 3,5,4, 0,3,4, 1,2,5, 0,1,2, 0,2,3];
+  const pos = []; for (const i of tri) pos.push(v[i*3], v[i*3+1], v[i*3+2]);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
+  return g;
+}
+function pineGeometry() {   // pin maritime : tronc incliné + houppier en parasol (couleurs par sommet), hauteur 1
+  const col = (g, c) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count; g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n).fill(0).flatMap(() => c), 3)); return g; };
+  const tr = col(new THREE.CylinderGeometry(0.022, 0.04, 0.7, 6, 1).translate(0, 0.35, 0).rotateZ(0.06), [0.3, 0.22, 0.16]);
+  const parts = [tr];
+  for (const [x, y, z, r, c] of [[0, 0.76, 0, 0.26, [0.13, 0.21, 0.1]], [0.15, 0.72, 0.08, 0.17, [0.15, 0.24, 0.11]], [-0.13, 0.74, -0.1, 0.18, [0.12, 0.2, 0.09]], [0.03, 0.86, -0.05, 0.16, [0.16, 0.26, 0.12]]])
+    parts.push(col(new THREE.IcosahedronGeometry(r, 1).scale(1.25, 0.5, 1.25).translate(x, y, z), c));
+  const g = mergeSimple(parts); g.computeVertexNormals(); return g;
+}
 function mergeSimple(list) {
   let n = 0; for (const g of list) n += g.attributes.position.count;
   const P = new Float32Array(n * 3), Cc = new Float32Array(n * 3); let o = 0;
@@ -212,9 +227,10 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   const QG = 40, qidx = new Map(), segs = [];
   for (const ln of F.lines) {
     const P = ln.pts.map(([lat, lon, z]) => { const [x, zz] = T.toXZ(lat, lon); return { x, z: zz, h: z }; });
+    let lineLen = 0; for (let i = 0; i < P.length - 1; i++) lineLen += Math.hypot(P[i + 1].x - P[i].x, P[i + 1].z - P[i].z);
     for (let i = 0; i < P.length - 1; i++) {
       const a = P[i], b = P[i + 1], L = Math.hypot(b.x - a.x, b.z - a.z); if (L < 0.5) continue;
-      segs.push({ a, b, L, n: ln.n });
+      segs.push({ a, b, L, n: ln.n, lineLen });
       if (ln.n !== 'Q') continue;
       for (let t = 0; t <= L; t += 4) { const x = a.x + (b.x - a.x) * t / L, z = a.z + (b.z - a.z) * t / L, k = `${Math.floor(x / QG)},${Math.floor(z / QG)}`; (qidx.get(k) || qidx.set(k, []).get(k)).push([x, z]); }
     }
@@ -258,7 +274,9 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     else if (b.st === ST.HALL) { b.wall = Math.max(4.5, b.h * 0.75); b.roofH = Math.min(b.l * 0.28, 4); }
     else if (b.st === ST.CHURCH) { b.wall = Math.max(7, b.h * 0.6); b.roofH = Math.min(b.l * 0.55, 9); }
     else { b.wall = Math.max(2.8, Math.min(b.h - 1.6, b.h * 0.72)); b.roofH = Math.min(b.l * 0.55, Math.max(2.2, Math.min(6, b.h - b.wall + 1)), 6.5); if (nearQuay) b.wall = Math.max(b.wall, 6.5); }
-    b.roofCol = new THREE.Color(b.st === ST.HALL ? 0x5a5f66 : b.zone === 'baule' && rand() < 0.15 ? 0xa65a3e : pick(slate, rand()));
+    b.villa = b.zone === 'baule' && b.st <= ST.TIMBER && b.w * b.l < 260 && b.h <= 13;
+    if (b.villa) { b.roofH = Math.min(Math.max(b.l, b.w) * 0.42, 5.5); b.wall = Math.max(b.wall, 5.6); }
+    b.roofCol = new THREE.Color(b.st === ST.HALL ? 0x5a5f66 : b.villa ? pick([0xa65a3e, 0x9a4f36, 0xb0654a, 0x444b55, 0x3b414b], rand()) : b.zone === 'baule' && rand() < 0.15 ? 0xa65a3e : pick(slate, rand()));
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), V = (x, y, z) => new THREE.Vector3(x, y, z);
   const body = new THREE.BoxGeometry(1, 1, 1); body.translate(0, 0.5, 0);
@@ -267,10 +285,32 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   res.calls += chunked(scene, body, wallMat, list, (im, i, b) => {
     q.setFromAxisAngle(up, b.ang); im.setMatrixAt(i, m.compose(V(b.x, b.y, b.z), q, V(b.w, b.wall + 0.2, b.l))); im.setColorAt(i, b.col);
   }, { styleOf });
-  const roofs = list.filter((b) => b.roofH > 0), roofGeo = makeRoofGeometry();
+  const roofs = list.filter((b) => b.roofH > 0 && !b.villa), roofGeo = makeRoofGeometry();
   res.calls += chunked(scene, roofGeo, roofMat, roofs, (im, i, b) => {
     q.setFromAxisAngle(up, b.ang); im.setMatrixAt(i, m.compose(V(b.x, b.y + b.wall + 0.2, b.z), q, V(b.w * 1.03, b.roofH, b.l * 1.1))); im.setColorAt(i, b.roofCol);
   });
+  // villas balnéaires (La Baule / Pornichet) : toit en croupe débordant, bow-window, porche
+  const villas = list.filter((b) => b.villa), hipGeo = hipRoofGeometry(0.22), pyrGeo = hipRoofGeometry(0.02);
+  const vSq = villas.filter((b) => b.w < b.l * 1.3), vLong = villas.filter((b) => b.w >= b.l * 1.3);
+  for (const [vl, g] of [[vLong, hipGeo], [vSq, pyrGeo]]) res.calls += chunked(scene, g, roofMat, vl, (im, i, b) => {
+    q.setFromAxisAngle(up, b.ang); im.setMatrixAt(i, m.compose(V(b.x, b.y + b.wall + 0.2, b.z), q, V(b.w * 1.14, b.roofH, b.l * 1.18))); im.setColorAt(i, b.roofCol);
+  });
+  const bays = [], porch = [], posts = [];
+  for (const b of villas) {
+    seed = Math.floor(hash(b.x * 0.11, b.z * 0.19) * 2147483000) + 1;
+    const ca = Math.cos(b.ang), sa = Math.sin(b.ang), loc = (lx, lz) => [b.x + lx * ca + lz * sa, b.z - lx * sa + lz * ca];
+    const fs = hash(b.x * 0.05, b.z * 0.05) < 0.5 ? 1 : -1;            // façade
+    const bw = Math.min(3.6, b.w * 0.34), bx = (rand() < 0.5 ? -1 : 1) * (b.w / 2 - bw / 2 - 0.6), bd = 1.1;
+    const [x1, z1] = loc(bx, fs * (b.l / 2 + bd / 2 - 0.05));
+    bays.push({ x: x1, z: z1, y: b.y, ang: b.ang, w: bw, d: bd, h: b.wall * 0.86, col: b.col, st: b.st, shut: b.shut, roof: b.roofCol });
+    const pw = Math.min(3.2, b.w * 0.3), px = -Math.sign(bx || 1) * (b.w / 2 - pw / 2 - 0.5), pd = 1.8;
+    const [x2, z2] = loc(px, fs * (b.l / 2 + pd / 2));
+    porch.push({ x: x2, z: z2, y: b.y + 2.7, ang: b.ang, w: pw + 0.4, d: pd + 0.3, col: b.roofCol });
+    for (const sx of [-1, 1]) { const [x3, z3] = loc(px + sx * pw / 2, fs * (b.l / 2 + pd - 0.1)); posts.push({ x: x3, z: z3, y: b.y, ang: b.ang }); }
+  }
+  res.calls += chunked(scene, body, wallMat, bays, (im, i, w) => { q.setFromAxisAngle(up, w.ang); im.setMatrixAt(i, m.compose(V(w.x, w.y, w.z), q, V(w.w, w.h, w.d))); im.setColorAt(i, w.col); }, { styleOf: (w) => [w.st, w.shut, 0, 0] });
+  res.calls += chunked(scene, pyrGeo, roofMat, bays, (im, i, w) => { q.setFromAxisAngle(up, w.ang); im.setMatrixAt(i, m.compose(V(w.x, w.y + w.h, w.z), q, V(w.w * 1.1, 1.0, w.d * 1.25))); im.setColorAt(i, w.roof); }, { cast: false });
+  res.villas = villas.length;
   // cheminées (pignons) et lucarnes (maisons à étage)
   const chim = [], dorm = [];
   for (const b of list) {
@@ -287,6 +327,8 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   }
   const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
   const plain = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+  res.calls += chunked(scene, box, plain, porch, (im, i, p) => { q.setFromAxisAngle(up, p.ang); im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q, V(p.w, 0.22, p.d))); im.setColorAt(i, p.col); }, { cast: false });
+  res.calls += chunked(scene, box, plain, posts, (im, i, p) => { q.setFromAxisAngle(up, p.ang); im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q, V(0.22, 2.75, 0.22))); im.setColorAt(i, new THREE.Color(0xf4f2ec)); }, { cast: false, far: false });
   res.calls += chunked(scene, box, plain, chim, (im, i, c) => { q.setFromAxisAngle(up, c.ang); im.setMatrixAt(i, m.compose(V(c.x, c.y, c.z), q, V(0.7, c.h, 1.1))); im.setColorAt(i, c.col); }, { cast: false, far: false });
   res.calls += chunked(scene, box, plain, dorm, (im, i, d) => { q.setFromAxisAngle(up, d.ang); im.setMatrixAt(i, m.compose(V(d.x, d.y, d.z), q, V(d.s, d.s * 1.05, d.s * 1.3))); im.setColorAt(i, d.col); }, { cast: false, far: false });
   res.calls += chunked(scene, roofGeo, roofMat, dorm, (im, i, d) => { q.setFromAxisAngle(up, d.ang + Math.PI / 2); im.setMatrixAt(i, m.compose(V(d.x, d.y + d.s * 1.05, d.z), q, V(d.s * 1.35, d.s * 0.7, d.s * 1.15))); im.setColorAt(i, d.roof); }, { cast: false, far: false });
@@ -313,7 +355,15 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const gal = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.4, 16), new THREE.MeshStandardMaterial({ color: 0x2f3a33 })); gal.position.set(x, g + L.h + 0.2, z);
     const lan = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 2.0, 12), new THREE.MeshStandardMaterial({ color: 0x2e7d46, roughness: 0.5 })); lan.position.set(x, g + L.h + 1.4, z);
     const cap = new THREE.Mesh(new THREE.ConeGeometry(1.3, 1.1, 12), new THREE.MeshStandardMaterial({ color: 0x2e7d46 })); cap.position.set(x, g + L.h + 2.95, z);
-    for (const o of [shaft, gal, lan, cap]) { o.castShadow = true; tall.add(o); }
+    const dark = new THREE.MeshStandardMaterial({ color: 0x23282a }), white = new THREE.MeshStandardMaterial({ color: 0xe8e4da });
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.4, 1.6, 16), granite); plinth.position.set(x, g + 0.8, z);
+    const ring1 = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 0.35, 16), white); ring1.position.set(x, g + L.h * 0.62, z);
+    const corb = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.55, 0.7, 16), granite); corb.position.set(x, g + L.h - 0.35, z);
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 2.25, 0.9, 16, 1, true), dark); rail.position.set(x, g + L.h + 0.85, z);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.0, 0.3), dark); door.position.set(x, g + 2.6, z + 2.0);
+    const extra = [plinth, ring1, corb, rail, door];
+    for (const fy of [0.35, 0.55, 0.78]) { const wdw = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.9, 0.3), dark); const r0 = 2.1 - (2.1 - 1.5) * fy + 0.02; wdw.position.set(x + r0 * Math.sin(fy * 9), g + L.h * fy, z + r0 * Math.cos(fy * 9)); wdw.rotation.y = fy * 9; extra.push(wdw); }
+    for (const o of [shaft, gal, lan, cap, ...extra]) { o.castShadow = true; tall.add(o); }
   }
 
   { // fusion clochers + phare : 1 appel de rendu
@@ -322,15 +372,16 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     tall.clear(); const mm = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })); mm.castShadow = true; mm.receiveShadow = true; tall.add(mm);
   }
   // ---- quais / murs IGN (granit appareillé, pied mouillé) + jetée du Tréhic
-  const quays = [];
+  const quays = [], [trehX, trehZ] = T.toXZ(47.308203, -2.523574);
   for (const s of segs) {
     const mx = (s.a.x + s.b.x) / 2, mz = (s.a.z + s.b.z) / 2;
-    if (T.distNear(mx, mz, 1100) > 1000) continue;
+    const nearTrehic = Math.hypot(mx - trehX, mz - trehZ) < 900;
+    if (T.distNear(mx, mz, 1400) > (nearTrehic ? 1300 : 1000)) continue;
     const tx = (s.b.x - s.a.x) / s.L, tz = (s.b.z - s.a.z) / s.L, nx = -tz, nz = tx;
     const hA = T.heightAt(mx + nx * 4, mz + nz * 4), hB = T.heightAt(mx - nx * 4, mz - nz * 4);
     const sea = (k) => k === 1 || k === 2 || k === 8 || k === 4;
     const kA = T.classAt(mx + nx * 6, mz + nz * 6), kB = T.classAt(mx - nx * 6, mz - nz * 6);
-    const jetty = sea(kA) && sea(kB);                       // jetée : mer des deux côtés
+    const jetty = s.lineLen > 60 && (sea(kA) || (nearTrehic && kA === 3)) && (sea(kB) || (nearTrehic && kB === 3));   // jetée : mer (ou estran rocheux au Tréhic) des deux côtés
     if (!jetty && !sea(kA) && !sea(kB) && s.n !== 'Q') continue;   // mur à l'intérieur des terres : ignoré
     const ign = s.a.h > 0 ? (s.a.h + s.b.h) / 2 : -1;
     let top = jetty ? Math.max(ign, SEA + 4) : Math.max(hA, hB) + 0.05;
@@ -340,10 +391,36 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const off = jetty ? 0 : (sea(kA) ? 0.6 : -0.6);
     quays.push({ x: mx + nx * off, z: mz + nz * off, ang: Math.atan2(-tz, tx), L: s.L + 0.4, y0: SEA - 2.5, top, th: jetty ? 7 : 1.4, jetty });
   }
+  { // Le Pouliguen & co : lignes IGN parallèles (quai + mur + parapet) -> une seule maçonnerie
+    quays.sort((A, B) => B.top - A.top || B.L - A.L);
+    const kept = [], qg = new Map(), G2 = 30;
+    for (const w of quays) {
+      const tx = Math.cos(w.ang), tz = -Math.sin(w.ang); let dup = false;
+      const cx = Math.floor(w.x / G2), cz = Math.floor(w.z / G2);
+      for (let i = -1; i <= 1 && !dup; i++) for (let j = -1; j <= 1 && !dup; j++) for (const o of qg.get(`${cx + i},${cz + j}`) || []) {
+        const ox = Math.cos(o.ang), oz = -Math.sin(o.ang); if (Math.abs(tx * ox + tz * oz) < 0.94) continue;   // pas parallèles (> ~20°)
+        const dx = w.x - o.x, dz = w.z - o.z, along = Math.abs(dx * ox + dz * oz), perp = Math.abs(-dx * oz + dz * ox);
+        if (perp < (o.jetty || w.jetty ? 7 : 6.5) && along < (o.L + w.L) / 2 - 0.5) { dup = true; break; }
+      }
+      if (dup) continue;
+      kept.push(w); const k = `${cx},${cz}`; (qg.get(k) || qg.set(k, []).get(k)).push(w);
+    }
+    res.quaysDeduped = quays.length - kept.length; quays.length = 0; quays.push(...kept);
+  }
   const masonry = () => [ST.MASONRY, 0, 1, 0];
   const qcol = new THREE.Color(0xa49b8c);
   res.calls += chunked(scene, body, wallMat, quays, (im, i, w) => { q.setFromAxisAngle(up, w.ang); im.setMatrixAt(i, m.compose(V(w.x, w.y0, w.z), q, V(w.L, w.top - w.y0, w.th))); im.setColorAt(i, qcol); }, { styleOf: masonry, cast: false });
   res.quays = quays.length;
+  const parapet = [], bollard = [];
+  for (const w of quays) { if (!w.jetty) continue;
+    const tx = Math.cos(w.ang), tz = -Math.sin(w.ang), nx = -tz, nz = tx;
+    parapet.push({ x: w.x + nx * (w.th / 2 - 0.45), z: w.z + nz * (w.th / 2 - 0.45), y0: w.top, top: w.top + 1.3, L: w.L, ang: w.ang, th: 0.9 });
+    for (let t = -w.L / 2 + 2; t < w.L / 2; t += 9) bollard.push({ x: w.x + tx * t - nx * (w.th / 2 - 0.6), z: w.z + tz * t - nz * (w.th / 2 - 0.6), y: w.top });
+  }
+  res.calls += chunked(scene, body, wallMat, parapet, (im, i, w) => { q.setFromAxisAngle(up, w.ang); im.setMatrixAt(i, m.compose(V(w.x, w.y0, w.z), q, V(w.L, w.top - w.y0, w.th))); im.setColorAt(i, qcol); }, { styleOf: () => [ST.MASONRY, 0, 0, 0], cast: true });
+  const bolGeo = new THREE.CylinderGeometry(0.22, 0.28, 0.6, 8); bolGeo.translate(0, 0.3, 0);
+  res.calls += chunked(scene, bolGeo, new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.6 }), bollard, (im, i, b) => { im.setMatrixAt(i, m.compose(V(b.x, b.y, b.z), q.identity(), V(1, 1, 1))); }, { cast: false, far: false });
+  res.jettyParapets = parapet.length;
 
   // ---- digue-promenade La Baule / Pornichet : bord terre / sable en ville
   const sw = [], swCell = new Set(), huts = [], hutCell = new Set();
@@ -398,13 +475,49 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     if (!okW) continue;                                     // coque jamais posée sur l'estran / la berge
     boats.push({ x: x + (rand() - 0.5) * 3, z: z + (rand() - 0.5) * 3, ang: rand() * 6.28, L: Lb, sail, col: new THREE.Color(pick([0xffffff, 0xffffff, 0xf4f1ea, 0x1f3550, 0x2e6b4f, 0xb33a2e, 0x2f6fb0], rand())) });
   }
+  // ---- marais salants de Batz / Guérande : œillets (bassins d'eau salée), talus d'argile, mulons de sel
+  const pans = [], mulons = [], panSet = new Set(), PW = 9, PL = 15, PA = 0.42;   // trame orientée comme les salines
+  const ca0 = Math.cos(PA), sa0 = Math.sin(PA);
+  for (let j = 1; j < CM.ny - 1; j++) for (let i = 1; i < CM.nx - 1; i++) {
+    if (CD[j * CM.nx + i] !== 4) continue;
+    const [x, z] = T.toXZ(CM.latN - j * CM.step, CM.lonW + i * CM.step);
+    if (T.distNear(x, z, 700) > 650) continue;
+    const u = Math.floor((x * ca0 + z * sa0) / (PW + 1.4)), v = Math.floor((-x * sa0 + z * ca0) / (PL + 1.6)), k = `${u},${v}`;
+    if (panSet.has(k)) continue; panSet.add(k);
+    const cu = (u + 0.5) * (PW + 1.4), cv = (v + 0.5) * (PL + 1.6), px = cu * ca0 - cv * sa0, pz = cu * sa0 + cv * ca0;
+    const ok = [[0, 0], [PW / 2, PL / 2], [-PW / 2, PL / 2], [PW / 2, -PL / 2], [-PW / 2, -PL / 2]].every(([a, b]) => { const qx = px + a * ca0 - b * sa0, qz = pz + a * sa0 + b * ca0; return T.classAt(qx, qz) === 4 && T.distTo(qx, qz) > 7; });
+    if (!ok) continue;
+    let h = Infinity; for (const [a, b] of [[0, 0], [PW / 2, PL / 2], [-PW / 2, -PL / 2], [PW / 2, -PL / 2], [-PW / 2, PL / 2]]) h = Math.min(h, T.heightAt(px + a * ca0 - b * sa0, pz + a * sa0 + b * ca0));
+    const r = hash(u * 0.7, v * 1.3);
+    pans.push({ x: px, z: pz, y: h + 0.05, col: new THREE.Color(r < 0.5 ? 0x8fa9b0 : r < 0.75 ? 0xa3b6b3 : r < 0.9 ? 0xb9b7ad : 0xb4a9a6) });
+    if (hash(u * 1.9, v * 0.3) < 0.07) mulons.push({ x: px + (PW / 2 + 0.7) * ca0, z: pz + (PW / 2 + 0.7) * sa0, y: h, s: 0.9 + hash(v, u) * 0.6 });
+  }
+  const panGeo = new THREE.PlaneGeometry(1, 1); panGeo.rotateX(-Math.PI / 2);
+  const panMat = new THREE.MeshStandardMaterial({ roughness: 0.25, metalness: 0.1 });
+  res.calls += chunked(scene, panGeo, panMat, pans, (im, i, p) => { q.setFromAxisAngle(up, -PA); im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q, V(PW, 1, PL))); im.setColorAt(i, p.col); }, { cast: false });
+  const mulGeo = new THREE.ConeGeometry(1.1, 1.0, 9); mulGeo.translate(0, 0.5, 0);
+  res.calls += chunked(scene, mulGeo, plain, mulons, (im, i, p) => { im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q.identity(), V(p.s, p.s * 0.9, p.s))); im.setColorAt(i, new THREE.Color(0xf3f1ea)); }, { cast: true });
+  res.saltPans = pans.length; res.mulons = mulons.length;
+
+  // ---- Mont-Esprit (Le Croisic) : butte boisée de pins + table d'orientation
+  const pines = [];
+  { const [mx, mz] = T.toXZ(47.2909, -2.5073), top = T.heightAt(mx, mz);
+    for (let k = 0; k < 140; k++) { const a = hash(k, 3.1) * 6.283, rr = 4 + Math.sqrt(hash(k, 7.7)) * 48, x = mx + Math.cos(a) * rr, z = mz + Math.sin(a) * rr;
+      if (T.distTo(x, z) < 6 || T._onBuilding?.(x, z) || T.classAt(x, z) === 1 || list.some((b) => Math.hypot(b.x - x, b.z - z) < Math.max(b.w, b.l) * 0.6 + 2)) continue;
+      pines.push({ x, z, y: T.heightAt(x, z) - 0.2, h: 7 + hash(k, 1.3) * 5, ang: hash(k, 9) * 6.28 }); }
+    res.monteEsprit = { pines: pines.length, top: +top.toFixed(1) };
+    res.calls += chunked(scene, body, plain, [{ x: mx, z: mz, y: top }], (im, i, p) => { im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q.identity(), V(1.2, 1.1, 0.8))); im.setColorAt(i, new THREE.Color(0x9d968a)); }, { far: false });
+  }
+  const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  res.calls += chunked(scene, pineGeometry(), pineMat, pines, (im, i, p) => { q.setFromAxisAngle(up, p.ang); im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q, V(p.h, p.h, p.h))); }, { cast: true });
+
   const boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide });
   for (const sail of [true, false]) {
     const geo = boatGeometry(sail);
     res.calls += chunked(scene, geo, boatMat, boats.filter((b) => b.sail === sail), (im, i, b) => { q.setFromAxisAngle(up, b.ang); im.setMatrixAt(i, m.compose(V(b.x, SEA + 0.02, b.z), q, V(b.L, b.L, b.L))); im.setColorAt(i, b.col); }, { cast: false });
   }
   res.boats = boats.length;
-  res.debug = { huts, boats, list };
+  res.debug = { huts, boats, list, pans, quays, villas, bays };
 
   const ring = buildRing(scene); res.calls = ring.calls; res.farChunks = ring.farChunks; res.update = ring.update;
   T.houses = list;
