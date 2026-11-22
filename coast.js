@@ -242,7 +242,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.45, rk * (1.0 - smoothstep(uSea + 0.15, uSea + 1.2, vDW.y)));`);
   };
-  const land = new THREE.Group();
+  const land = new THREE.Group(), blocks = new Map();
   let tris = 0;
   for (let tj = 0; tj < TZ; tj++) for (let ti = 0; ti < TX; ti++) {
     const s = stepOf(ti, tj), i0 = ti * tW, j0 = tj * tH, nx = tW / s + 1, nz = tH / s + 1;
@@ -263,10 +263,15 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     for (let i = 0; i < nx; i++) { top.push(i); bot.push((nz - 1) * nx + i); }
     for (let j = 0; j < nz; j++) { lef.push(j * nx); rig.push(j * nx + nx - 1); }
     [top, bot, lef, rig].forEach(edge);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ind); g.computeBoundingSphere();
+    // perf : tuiles regroupées par blocs de 2 x 2 (4x moins d'appels de rendu, géométrie identique)
+    const bk = `${ti >> 1},${tj >> 1}`, B = blocks.get(bk) || blocks.set(bk, { pos: [], nor: [], uv: [], ind: [] }).get(bk), o = B.pos.length / 3;
+    for (const v of pos) B.pos.push(v); for (const v of nor) B.nor.push(v); for (const v of uv) B.uv.push(v); for (const v of ind) B.ind.push(v + o);
     tris += ind.length / 3;
+  }
+  for (const B of blocks.values()) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(B.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(B.uv, 2)); g.setIndex(B.ind); g.computeBoundingSphere();
     const m = new THREE.Mesh(g, landMat); m.receiveShadow = true; m.userData.cat = 'terrain'; land.add(m);
   }
   scene.add(land);
