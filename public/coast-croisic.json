@@ -34,6 +34,14 @@
    "nx": 2134,
    "ny": 767,
    "scale": 3
+  },
+  "rockmask": {
+   "png": "/coast-croisic-rockmask.png",
+   "lonW": -2.59,
+   "latN": 47.335,
+   "step": 0.00015,
+   "nx": 2134,
+   "ny": 767
   }
  },
  "color": {

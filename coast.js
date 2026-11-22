@@ -38,12 +38,13 @@ function loadImageData(url) {
 
 // Chargé avant setupTerrain (asynchrone) : classes IGN, champ de distance mer, carte de couleurs, bâtiments.
 export async function preloadCoast(meta) {
-  const [cls, field, color, buildings] = await Promise.all([
+  const [cls, field, color, buildings, rockmask] = await Promise.all([
     loadImageData(meta.cls.png), loadImageData(meta.cls.seafield.png),
     new THREE.TextureLoader().loadAsync(meta.color.jpg),
     fetch(meta.buildings).then((r) => r.json()),
+    loadImageData(meta.cls.rockmask.png),
   ]);
-  return { cls, field, color, buildings };
+  return { cls, field, color, buildings, rockmask };
 }
 
 export function buildCoastTerrain(scene, track, dem, assets) {
@@ -176,15 +177,67 @@ export function buildCoastTerrain(scene, track, dem, assets) {
   const detail = new THREE.DataTexture(dd, DS, DS, THREE.RedFormat, THREE.UnsignedByteType);
   detail.wrapS = detail.wrapT = THREE.RepeatWrapping; detail.magFilter = THREE.LinearFilter; detail.minFilter = THREE.LinearMipmapLinearFilter;
   detail.generateMipmaps = true; detail.needsUpdate = true;
+  // platier granitique : masque d'estran rocheux IGN -> dalles à diaclases, patines, lichens, roche mouillée
+  const RMm = M.cls.rockmask, RM = assets.rockmask;
+  const rockTex = new THREE.DataTexture(RM.data, RM.w, RM.h, THREE.RedFormat, THREE.UnsignedByteType);
+  rockTex.magFilter = rockTex.minFilter = THREE.LinearFilter; rockTex.needsUpdate = true;
+  const [RX0, RZ0] = toXZ(RMm.latN + RMm.step / 2, RMm.lonW - RMm.step / 2), [RX1, RZ1] = toXZ(RMm.latN + RMm.step / 2 - RM.h * RMm.step, RMm.lonW - RMm.step / 2 + RM.w * RMm.step);
+  const rockRect = new THREE.Vector4(RX0, RZ0, RX1 - RX0, RZ1 - RZ0);
   landMat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: detail };
+    sh.uniforms.uRock = { value: rockTex }; sh.uniforms.uRockRect = { value: rockRect }; sh.uniforms.uSea = { value: SEA };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vDW;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvDW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vDW; uniform sampler2D uDetail;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vDW; uniform sampler2D uDetail; uniform sampler2D uRock; uniform vec4 uRockRect; uniform float uSea;
+      float gh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      vec2 gh2(vec2 p){ return vec2(gh(p), gh(p + 17.3)); }
+      // cellules (diaclases) : x = F2-F1 (distance au joint), y = id de cellule
+      vec2 worley(vec2 p){ vec2 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0; float id = 0.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = gh2(i + g) * 0.8 + 0.1; vec2 r = g + o - f; float d = dot(r, r);
+          if (d < d1) { d2 = d1; d1 = d; id = gh(i + g + 3.1); } else if (d < d2) d2 = d; }
+        return vec2(sqrt(d2) - sqrt(d1), id); }
+      float rockMask(vec2 p){ vec2 uv = (p - uRockRect.xy) / uRockRect.zw; if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0; return texture2D(uRock, uv).r; }
+      float vnz(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x), mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x), f.y); }
+      float fb(vec2 p){ return vnz(p) * 0.5 + vnz(p * 2.1) * 0.27 + vnz(p * 4.3) * 0.15 + vnz(p * 8.7) * 0.08; }
+      vec2 warp(vec2 p){ return p + vec2(fb(p * 0.11), fb(p * 0.11 + 9.0)) * 9.0; }
+      float rockH(vec2 p){ vec2 q = warp(p); vec2 w2 = worley(q / 9.0);
+        float rid = 1.0 - abs(vnz(q * 0.35) * 2.0 - 1.0);
+        return fb(p * 0.5) * 0.6 + w2.y * 0.25 - (1.0 - smoothstep(0.0, 0.05, w2.x)) * 0.25 - pow(rid, 10.0) * 0.25; }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         float dn = texture2D(uDetail, vDW.xz / 9.0).r * 0.6 + texture2D(uDetail, vDW.xz / 41.0).r * 0.4;
-        float fade = 1.0 - smoothstep(120.0, 700.0, length(vDW - cameraPosition));
-        diffuseColor.rgb *= mix(1.0, 0.8 + dn * 0.4, fade);`);
+        float camD = length(vDW - cameraPosition);
+        float fade = 1.0 - smoothstep(120.0, 700.0, camD);
+        diffuseColor.rgb *= mix(1.0, 0.8 + dn * 0.4, fade);
+        float rk = smoothstep(0.25, 0.6, rockMask(vDW.xz));
+        float rkFine = 0.0;
+        if (rk > 0.01) {
+          vec2 q = warp(vDW.xz); vec2 w2 = worley(q / 9.0);
+          float big = fb(vDW.xz * 0.03), mid = fb(vDW.xz * 0.4);
+          vec3 g = mix(vec3(0.50, 0.47, 0.42), vec3(0.52, 0.42, 0.32), smoothstep(0.4, 0.65, big * 0.7 + w2.y * 0.3));   // gris / ocre
+          g *= (0.55 + mid * 0.35) * (0.8 + big * 0.4);
+          float rid = 1.0 - abs(vnz(q * 0.35) * 2.0 - 1.0);
+          float joint = (1.0 - smoothstep(0.0, 0.05, w2.x)) * 0.7 + smoothstep(0.93, 1.0, rid) * 0.8;
+          g = mix(g, vec3(0.13, 0.12, 0.10), clamp(joint, 0.0, 1.0) * mix(0.25, 0.75, fade));
+          float lich = smoothstep(0.66, 0.8, fb(vDW.xz * 0.9 + 3.7));
+          g = mix(g, vec3(0.74, 0.58, 0.3), lich * 0.35 * fade);
+          float pool = smoothstep(0.62, 0.66, fb(vDW.xz * 0.08 + 1.3)) * (1.0 - smoothstep(uSea + 1.5, uSea + 2.5, vDW.y));
+          g = mix(g, vec3(0.16, 0.24, 0.26), pool * 0.85);                                  // flaques
+          g = mix(g, vec3(0.24, 0.22, 0.12), smoothstep(0.55, 0.75, fb(vDW.xz * 0.12 + 7.0)) * (1.0 - smoothstep(uSea + 0.5, uSea + 2.0, vDW.y)) * 0.6); // goémon
+          float wet = 1.0 - smoothstep(uSea + 0.15, uSea + 1.0 + big * 0.6, vDW.y);
+          g = mix(g, g * 0.5, wet);
+          g = mix(g, vec3(0.2, 0.19, 0.1), (1.0 - smoothstep(uSea - 0.3, uSea + 0.4, vDW.y)) * 0.75);
+          diffuseColor.rgb = mix(diffuseColor.rgb, g, rk);
+          rkFine = rk * fade;
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (rkFine > 0.01) {
+          float e = 0.35, h0 = rockH(vDW.xz), hx = rockH(vDW.xz + vec2(e, 0.0)), hz = rockH(vDW.xz + vec2(0.0, e));
+          vec3 dW = vec3(-(hx - h0) / e, 0.0, -(hz - h0) / e) * 1.6 * rkFine;
+          normal = normalize(normal + (viewMatrix * vec4(dW, 0.0)).xyz);
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.45, rk * (1.0 - smoothstep(uSea + 0.15, uSea + 1.2, vDW.y)));`);
   };
   const land = new THREE.Group();
   let tris = 0;
@@ -227,7 +280,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
   const box = new THREE.Box3(); pts.forEach((p) => box.expandByPoint(new THREE.Vector3(p.x, 0, p.z)));
   const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
   const res = {
-    land, sea: sea.mesh, seaMat: sea.mat, SEA, classify, classAt, isLand, distTo, heightAt, demAt, seaDistAt, toXZ, toLL,
+    meta: M, land, sea: sea.mesh, seaMat: sea.mat, SEA, classify, classAt, isLand, distTo, heightAt, demAt, seaDistAt, toXZ, toLL,
     houses: [], center, span: Math.max(size.x, size.z), assets,
   };
   if (localStorage.getItem('vv.debug') === '1') window._coastTerrain = res; // audit hook (prototype)

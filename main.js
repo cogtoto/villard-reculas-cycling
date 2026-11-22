@@ -15,6 +15,7 @@ import { addChalkMarks } from './chalk-marks.js';
 import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE_COLORS } from './alpine.js';
 import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNormandyCows, addNormandyHouses, NORMANDY_ZONE_COLORS } from './normandy.js';
 import { addNormandyChurches } from './normandy-churches.js';
+import { addGraniteCoast } from './coast-rocks.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
 import { buildTcx, saveFile, toLatLon } from './export.js';
@@ -86,7 +87,9 @@ const ROUTES = {
     setupDecor: (scene, track, terrain) => {
       console.log('Verges recoloured:', recolorVerges(scene));
       console.log('Buildings:', addCoastBuildings(scene, track, terrain));
-      console.log('Rocks:', addCoastRocks(scene, track, terrain));
+      const granite = addGraniteCoast(scene, track, terrain);
+      window._coastUpdaters = [granite.update];
+      console.log('Granite:', JSON.stringify({ items: granite.items, counts: granite.counts, chunks: granite.chunks, meshes: granite.meshes, trisHero: granite.trisHero, trisNear: granite.trisNear, trisFar: granite.trisFar }));
       console.log('Trees:', addCoastVegetation(scene, track, terrain), 'instances');
     },
     zoneColors: COAST_ZONE_COLORS
@@ -256,6 +259,7 @@ graphicsSettings.applyToRenderer(renderer);
 // Lighting will be set up per-route after quality/route selection
 let sun = null, sunDirection = null;
 let seaMat = null;
+let frameNo = 0;
 let groundAt = null; // hauteur du terrain (anti-caméra dans la pente)
 let updateMinimap = null;
 let minimapCanvas = null; // Reference to minimap canvas for show/hide
@@ -681,6 +685,7 @@ function tick() {
   }
   
   if (seaMat) seaMat.uniforms.uTime.value = clock.elapsedTime;
+  if (window._coastUpdaters && (frameNo = (frameNo + 1) % 8) === 0) for (const f of window._coastUpdaters) f(camera);
   
   // Check HR staleness: show "--" after 5s, hide after 30s
   if (lastHrUpdate > 0) {
