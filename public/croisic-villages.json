@@ -1,0 +1,83 @@
+[
+ {
+  "name": "Pornichet",
+  "lat": 47.245637,
+  "lon": -2.318753,
+  "entry_km": 0,
+  "exit_km": 4.49,
+  "pass": 1,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "La Baule-Escoublac",
+  "lat": 47.273182,
+  "lon": -2.357566,
+  "entry_km": 4.49,
+  "exit_km": 10.45,
+  "pass": 1,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "Le Pouliguen",
+  "lat": 47.278362,
+  "lon": -2.428198,
+  "entry_km": 10.45,
+  "exit_km": 15.58,
+  "pass": 1,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "Batz-sur-Mer",
+  "lat": 47.26404,
+  "lon": -2.449801,
+  "entry_km": 15.58,
+  "exit_km": 20.51,
+  "pass": 1,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "Le Croisic",
+  "lat": 47.282844,
+  "lon": -2.502692,
+  "entry_km": 20.51,
+  "exit_km": 29.34,
+  "pass": 1,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "Batz-sur-Mer",
+  "lat": 47.282547,
+  "lon": -2.502537,
+  "entry_km": 29.34,
+  "exit_km": 34.25,
+  "pass": 2,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "Le Pouliguen",
+  "lat": 47.263879,
+  "lon": -2.449515,
+  "entry_km": 34.25,
+  "exit_km": 39.46,
+  "pass": 2,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "La Baule-Escoublac",
+  "lat": 47.278239,
+  "lon": -2.427033,
+  "entry_km": 39.46,
+  "exit_km": 45.17,
+  "pass": 2,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ },
+ {
+  "name": "Pornichet",
+  "lat": 47.272994,
+  "lon": -2.357182,
+  "entry_km": 45.17,
+  "exit_km": 49.7,
+  "pass": 2,
+  "source": "IGN ADMIN EXPRESS commune boundary crossing"
+ }
+]

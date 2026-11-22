@@ -1,0 +1,50 @@
+{
+ "lonW": -2.5898999999999996,
+ "latN": 47.3349,
+ "step": 0.0002,
+ "nx": 1600,
+ "ny": 575,
+ "unit": "dm",
+ "source": "IGN RGE ALTI 1m (WMS-R ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES), resampled",
+ "cls": {
+  "png": "/coast-croisic-class.png",
+  "lonW": -2.5899625,
+  "latN": 47.3349625,
+  "step": 7.5e-05,
+  "nx": 4267,
+  "ny": 1533,
+  "codes": {
+   "land": 0,
+   "sea": 1,
+   "sand": 2,
+   "rock": 3,
+   "saltpan": 4,
+   "marsh": 5,
+   "wood": 6,
+   "built": 7,
+   "water": 8,
+   "hedge": 9
+  },
+  "source": "IGN BD TOPO V3: limite_terre_mer, zone_d_estran, surface_hydrographique, plan_d_eau, zone_de_vegetation, batiment",
+  "seafield": {
+   "png": "/coast-croisic-seafield.png",
+   "lonW": -2.59,
+   "latN": 47.335,
+   "step": 0.00015,
+   "nx": 2134,
+   "ny": 767,
+   "scale": 3
+  }
+ },
+ "color": {
+  "jpg": "/coast-croisic-color.jpg",
+  "lonW": -2.58505,
+  "lonE": -2.28205,
+  "latS": 47.226025,
+  "latN": 47.329,
+  "w": 4096,
+  "h": 2048
+ },
+ "sea": 0.2,
+ "buildings": "/coast-croisic-buildings.json"
+}

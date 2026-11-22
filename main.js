@@ -15,6 +15,7 @@ import { addChalkMarks } from './chalk-marks.js';
 import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE_COLORS } from './alpine.js';
 import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNormandyCows, addNormandyHouses, NORMANDY_ZONE_COLORS } from './normandy.js';
 import { addNormandyChurches } from './normandy-churches.js';
+import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
 import { buildTcx, saveFile, toLatLon } from './export.js';
 import { recentHeartRate } from './hr-telemetry.js';
@@ -69,6 +70,26 @@ const ROUTES = {
       // console.log('Cows:', addNormandyCows(scene, track, terrain));
     },
     zoneColors: NORMANDY_ZONE_COLORS
+  },
+  croisic: {
+    // PROTOTYPE: coast loop from the Strava GPX, scenery from IGN BD TOPO + RGE ALTI
+    name: 'Pornichet – Le Croisic (Côte d\'Amour)',
+    description: '~50 km coastal loop',
+    gpx: '/pornichet-croisic.gpx',
+    maxPts: 4000,
+    villages: '/croisic-villages.json',
+    dem: { meta: '/coast-croisic.json', bin: '/coast-croisic-dem.bin' },
+    preload: (meta) => preloadCoast(meta),
+    setupTerrain: (scene, track, dem, extra) => buildCoastTerrain(scene, track, dem, extra),
+    setupAtmosphere: (scene, renderer, sun, sunDir) => coastAtmosphere(scene, renderer, sun, sunDir),
+    cameraFar: 6500,
+    setupDecor: (scene, track, terrain) => {
+      console.log('Verges recoloured:', recolorVerges(scene));
+      console.log('Buildings:', addCoastBuildings(scene, track, terrain));
+      console.log('Rocks:', addCoastRocks(scene, track, terrain));
+      console.log('Trees:', addCoastVegetation(scene, track, terrain), 'instances');
+    },
+    zoneColors: COAST_ZONE_COLORS
   }
 };
 
@@ -224,6 +245,7 @@ scene.fog = new THREE.Fog(SKY, 150, 1800);
 
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 1, 8000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+if (localStorage.getItem('vv.debug') === '1') window.veloRenderer = renderer; // debug / audit hook
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
@@ -755,9 +777,10 @@ function loadRoute() {
     fetch(route.dem.meta).then((r) => r.json()),
     fetch(route.dem.bin).then((r) => r.arrayBuffer()),
   ])
-    .then(([txt, demMeta, demBuf]) => {
+    .then(async ([txt, demMeta, demBuf]) => {
       const dem = { meta: demMeta, data: new Int16Array(demBuf) };
-      track = buildTrack(parseGpx(txt), 1200);
+      const extra = route.preload ? await route.preload(demMeta) : null;
+      track = buildTrack(parseGpx(txt), route.maxPts || 1200);
       console.log(`GPX ${selectedRoute}: ${track.rawCount} raw pts → ${track.pts.length} pts, ${(track.length / 1000).toFixed(2)} km`);
       
       // Setup lighting based on quality and route type
@@ -773,11 +796,12 @@ function loadRoute() {
       }
       
       // Update camera far plane
-      camera.far = graphicsSettings.getCameraFar();
+      camera.far = Math.max(graphicsSettings.getCameraFar(), route.cameraFar || 0);
       camera.updateProjectionMatrix();
       
       // Use procedural terrain (v0.5.11 style - correct relief proportions)
-      const terrain = route.setupTerrain(scene, track, dem);
+      const terrain = route.setupTerrain(scene, track, dem, extra);
+      if (terrain.seaMat) seaMat = terrain.seaMat;
       
       buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic');
       groundAt = terrain.heightAt;
@@ -802,7 +826,7 @@ function loadRoute() {
       }
       
       // Load and place village signs
-      const villageFile = selectedRoute === 'normandy' ? '/normandy-villages.json' : '/villard-villages.json';
+      const villageFile = route.villages || (selectedRoute === 'normandy' ? '/normandy-villages.json' : '/villard-villages.json');
       console.log(`Loading village data from: ${villageFile}`);
       fetch(villageFile)
         .then(res => {
