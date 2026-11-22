@@ -89,6 +89,7 @@ const ROUTES = {
       console.log('Buildings:', addCoastBuildings(scene, track, terrain));
       const granite = addGraniteCoast(scene, track, terrain);
       window._coastUpdaters = [granite.update];
+      if (localStorage.getItem('vv.debug') === '1') window._granite = granite;
       console.log('Granite:', JSON.stringify({ items: granite.items, counts: granite.counts, chunks: granite.chunks, meshes: granite.meshes, trisHero: granite.trisHero, trisNear: granite.trisNear, trisFar: granite.trisFar }));
       console.log('Trees:', addCoastVegetation(scene, track, terrain), 'instances');
     },

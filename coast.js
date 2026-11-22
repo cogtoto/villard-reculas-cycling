@@ -227,6 +227,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
           float wet = 1.0 - smoothstep(uSea + 0.15, uSea + 1.0 + big * 0.6, vDW.y);
           g = mix(g, g * 0.5, wet);
           g = mix(g, vec3(0.2, 0.19, 0.1), (1.0 - smoothstep(uSea - 0.3, uSea + 0.4, vDW.y)) * 0.75);
+          g *= 0.36 * vec3(1.0, 0.98, 0.95);   // albédo linéaire réaliste (granite ~0.08-0.12) : avant, 0.5 linéaire ≈ pierre presque blanche sous ACES
           diffuseColor.rgb = mix(diffuseColor.rgb, g, rk);
           rkFine = rk * fade;
         }`)
@@ -517,6 +518,15 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
     const y = terrain.heightAt(x, z);
     if (k === 6) pines.push({ x, y, z, s: 0.8 + rand() * 0.6 }); else shrubs.push({ x, y, z, s: 0.7 + rand() * 0.8 });
   }
+  // bois IGN proches du tracé (< 260 m) : semis régulier pour que les pinèdes soient pleines
+  { const CM = terrain.meta.cls, CD = terrain.assets.cls.data;
+    for (let j = 0; j < CM.ny; j += 2) for (let i = 0; i < CM.nx; i += 2) {
+      if (CD[j * CM.nx + i] !== 6 || rand() > 0.55) continue;
+      const [x0, z0] = terrain.toXZ(CM.latN - j * CM.step, CM.lonW + i * CM.step), x = x0 + (rand() - 0.5) * 9, z = z0 + (rand() - 0.5) * 12;
+      const dr = terrain.distTo(x, z); if (dr < 6.5 || dr > 260) continue;
+      if (terrain._onBuilding && terrain._onBuilding(x, z)) continue;
+      pines.push({ x, y: terrain.heightAt(x, z), z, s: 0.8 + rand() * 0.6 });
+    } }
   const trunk = new THREE.CylinderGeometry(0.18, 0.3, 1, 4, 1, true); trunk.translate(0, 0.5, 0);
   const crown = new THREE.IcosahedronGeometry(1, 0); crown.scale(1, 0.42, 1);   // pin parasol : houppier plat
   const bush = new THREE.IcosahedronGeometry(1, 0); bush.translate(0, 0.6, 0);

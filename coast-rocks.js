@@ -38,7 +38,7 @@ function sculptBlock(sd, detail, S, opt = {}) {
     const mid = fbm(d.x * 3.3 + oz, d.y * 3.3 + ox, d.z * 3.3 + oy, 3);
     const ridge = Math.pow(1 - Math.abs(PN.noise(d.x * 2.2 + oy, d.y * 4.5 + oz, d.z * 2.2 + ox)), 7);
     const sheet = Math.pow(1 - Math.abs(Math.sin(d.y * (opt.sheets ?? 5) + big * 2)), 10);   // feuilletage horizontal
-    const r = (1 + big * 0.2 + mid * 0.06 - ridge * 0.06 - sheet * 0.05) / L;
+    const r = (1 + big * 0.2 + mid * 0.09 - ridge * 0.09 - sheet * 0.06) / L;
     v.set(d.x * r * S[0], d.y * r * S[1], d.z * r * S[2]);
     for (const c of cuts) { const t = v.dot(c.n) - c.o * (Math.abs(c.n.y) > 0.6 ? S[1] : (S[0] + S[2]) / 2); if (t > 0) v.addScaledVector(c.n, -t * 0.85); }
     if (opt.flatTop && v.y > opt.flatTop * S[1]) v.y = opt.flatTop * S[1] + (v.y - opt.flatTop * S[1]) * 0.3;
@@ -56,8 +56,8 @@ function sculptBlock(sd, detail, S, opt = {}) {
     } }
   g.computeVertexNormals();
   const N = g.attributes.normal.array, col = new Float32Array(n * 3);
-  const tones = [[0xa69c8a, 0x92806a], [0x9e9180, 0x8a735c], [0xaaa190, 0x988a76]][Math.floor(rand() * 3)];
-  const A = new THREE.Color(tones[0]), B = new THREE.Color(tones[1]), DARK = new THREE.Color(0x3a332b), EDGE = new THREE.Color(0xcac3b5), c = new THREE.Color();
+  const tones = [[0x9d9a93, 0x8c857a], [0xa39d92, 0x8f877b], [0x96938d, 0x857f76]][Math.floor(rand() * 3)];
+  const A = new THREE.Color(tones[0]), B = new THREE.Color(tones[1]), DARK = new THREE.Color(0x2a2723), EDGE = new THREE.Color(0xd0ccc4), c = new THREE.Color();
   let me = 0; for (let i = 0; i < n; i++) for (const j of nb[i]) me += Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]);
   me /= n * 6;
   for (let i = 0; i < n; i++) {
@@ -90,6 +90,23 @@ function buildShape(kind, sd, detail) {
     add([0.42, 0.3, 0.38], [(rand() - 0.5) * 0.15, 0.55, (rand() - 0.5) * 0.15], rand() * 6);
     if (rand() < 0.6) add([0.28, 0.22, 0.26], [(rand() - 0.5) * 0.15, 0.98, (rand() - 0.5) * 0.12], rand() * 6);
     add([0.3, 0.25, 0.3], [0.55, -0.12, 0.2], rand() * 6);
+  } else if (kind === 'massif') {   // amas de boules de granite entassées (Côte Sauvage) : socle large, blocs empilés, sommet arrondi
+    const nb = 3 + Math.floor(rand() * 2);
+    for (let i = 0; i < nb; i++) { const a = (i / nb) * 6.28 + rand() * 0.8, r = 0.22 + rand() * 0.12, s = 0.3 + rand() * 0.1;
+      add([s * 1.1, s * (0.7 + rand() * 0.25), s], [Math.cos(a) * r, 0.05, Math.sin(a) * r], rand() * 6, { pw: 3.2 + rand(), sheets: 4, cuts: 4 }); }
+    const nm = 2 + Math.floor(rand() * 2);
+    for (let i = 0; i < nm; i++) { const a = rand() * 6.28, r = 0.08 + rand() * 0.12, s = 0.24 + rand() * 0.08;
+      add([s * 1.05, s * (0.75 + rand() * 0.2), s], [Math.cos(a) * r, 0.33 + rand() * 0.06, Math.sin(a) * r], rand() * 6, { pw: 3 + rand(), cuts: 4 }); }
+    if (rand() < 0.75) add([0.17, 0.15, 0.16], [(rand() - 0.5) * 0.15, 0.6, (rand() - 0.5) * 0.15], rand() * 6, { pw: 3, cuts: 3 });
+    for (let i = 0; i < 3; i++) { const a = rand() * 6.28; add([0.14, 0.1, 0.13], [Math.cos(a) * 0.5, -0.02, Math.sin(a) * 0.45], rand() * 6); }
+  } else if (kind === 'cliff') {     // falaise basse : x le long du rivage, +z vers la mer, sommet ≈ y 1
+    let x = -0.5;
+    while (x < 0.45) {
+      const w = 0.09 + rand() * 0.08, h = 0.3 + rand() * 0.25, zb = -0.08 + (rand() - 0.5) * 0.22; x += w;
+      add([w * 1.1, h, 0.24 + rand() * 0.12], [x, h * 0.75, zb], (rand() - 0.5) * 0.5, { pw: 2.8 + rand() * 1.4, cuts: 4, sheets: 5 + rand() * 3, flatTop: rand() < 0.5 ? 0.55 : undefined });
+      if (rand() < 0.6) add([0.08 + rand() * 0.06, 0.1 + rand() * 0.1, 0.1 + rand() * 0.05], [x + (rand() - 0.5) * 0.1, 0.05, 0.22 + rand() * 0.18], rand() * 6, { pw: 3 });
+      x += w * (0.55 + rand() * 0.4);
+    }
   } else { // chaos
     add([0.5, 0.38, 0.45], [0, 0, 0], rand() * 6);
     const k = 3 + Math.floor(rand() * 3);
@@ -123,19 +140,19 @@ function graniteMaterial(SEA) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         float dist = length(vRW - cameraPosition);
         float n1 = rn(vRW * 0.33), n2 = rn(vRW * 1.9 + 7.0), n3 = rn(vRW * 6.0);
-        vec3 c = diffuseColor.rgb;
-        c = mix(c, c * vec3(1.1, 0.97, 0.84), smoothstep(0.55, 0.8, n1) * 0.7);           // patines ocre / rouille
-        c *= 0.88 + n3 * 0.22 * (1.0 - smoothstep(60.0, 250.0, dist));                     // grain
+        vec3 c = diffuseColor.rgb * 0.38 * vec3(1.0, 0.98, 0.95);   // couleurs de sommet en sRGB clair -> albédo linéaire du granite (~0.09)
+        c = mix(c, c * vec3(1.1, 0.97, 0.84), smoothstep(0.55, 0.8, n1) * 0.5);           // patines ocre / rouille
+        c *= 0.93 + (n3 * 0.6 + n2 * 0.4) * 0.12 * (1.0 - smoothstep(60.0, 250.0, dist));                     // grain
         float up = clamp(vRN.y, 0.0, 1.0);
         float lp = rn(vRW * 0.9 + 3.0) * 0.7 + n3 * 0.3;
         float lichY = smoothstep(0.66, 0.8, lp) * smoothstep(0.2, 0.7, up);                  // lichen jaune-orangé (Xanthoria), en plaques
-        c = mix(c, vec3(0.78, 0.6, 0.28), lichY * 0.45);
+        c = mix(c, vec3(0.22, 0.13, 0.035), lichY * 0.5);
         float lichW = smoothstep(0.3, 0.16, lp) * (0.3 + up * 0.7);                         // lichen gris-blanc
-        c = mix(c, vec3(0.8, 0.8, 0.75), lichW * 0.3);
+        c = mix(c, vec3(0.2, 0.2, 0.18), lichW * 0.35);
         float wet = 1.0 - smoothstep(uSea + 0.2, uSea + 1.1 + n1 * 0.5, vRW.y);              // roche mouillée
         c = mix(c, c * 0.5, wet);
         float weed = 1.0 - smoothstep(uSea - 0.2, uSea + 0.45, vRW.y);                      // algues brunes
-        c = mix(c, vec3(0.22, 0.20, 0.10), weed * 0.8);
+        c = mix(c, vec3(0.035, 0.03, 0.012), weed * 0.85);
         diffuseColor.rgb = c;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.35, wet * 0.8);`);
@@ -146,10 +163,12 @@ function graniteMaterial(SEA) {
 export function addGraniteCoast(scene, track, terrain, opts = {}) {
   const T = terrain, CM = T.meta.cls, CD = T.assets.cls.data, SEA = T.SEA;
   const shapes = {};
-  for (const [kind, nv] of [['chaos', 3], ['tor', 2], ['slab', 2], ['boulder', 3]])
+  for (const [kind, nv] of [['chaos', 3], ['tor', 2], ['slab', 2], ['boulder', 3], ['massif', 3], ['cliff', 2]]) {
+    const big = kind === 'massif' || kind === 'cliff';
     shapes[kind] = Array.from({ length: nv }, (_, k) => ({
-      hero: buildShape(kind, 100 + k * 17 + kind.length, 2), near: buildShape(kind, 100 + k * 17 + kind.length, 1),
+      hero: buildShape(kind, 100 + k * 17 + kind.length, big ? 3 : 2), near: buildShape(kind, 100 + k * 17 + kind.length, 1),
       far: buildShape(kind, 100 + k * 17 + kind.length, 0) }));
+  }
   // masque « proche du tracé » (≤ 700 m) sur grille 50 m
   const G = 50, near = new Set();
   for (let i = 0; i < track.pts.length; i++) {
@@ -159,6 +178,37 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
   const items = [];
   seed = 4242;
   const nearRoad = (x, z) => T.distTo(x, z) < 7;
+  // 1) falaises basses + amas massifs le long du rivage (une seule pièce par case de 26 m / 34 m)
+  const cliffCell = new Set(), massCell = new Set(), seaish = (k) => k === 1 || k === 2;
+  for (let j = 3; j < CM.ny - 3; j++) for (let i = 3; i < CM.nx - 3; i++) {
+    if (CD[j * CM.nx + i] !== 3) continue;
+    const lat = CM.latN - j * CM.step, lon = CM.lonW + i * CM.step, [x, z] = T.toXZ(lat, lon);
+    if (!near.has(`${Math.floor(x / G)},${Math.floor(z / G)}`)) continue;
+    let vx = 0, vz = 0, nl = 0, ns = 0;
+    for (let a = 0; a < 12; a++) { const ca = Math.cos(a * 0.5236), sa = Math.sin(a * 0.5236), k = T.classAt(x + ca * 16, z + sa * 16);
+      if (seaish(k)) { vx += ca; vz += sa; ns++; } else if (k !== 3) { vx -= ca; vz -= sa; nl++; } }
+    const L = Math.hypot(vx, vz); if (L < 1) continue; vx /= L; vz /= L;           // (vx, vz) : vers la mer
+    if (nl >= 2) {                                                                 // pied de côte : falaise si la terre est haute
+      const ck = `${Math.floor(x / 26)},${Math.floor(z / 26)}`; if (cliffCell.has(ck)) continue;
+      let top = -9; for (const r of [8, 12]) top = Math.max(top, T.heightAt(x - vx * r, z - vz * r));
+      const h = top - SEA; if (h < 3) continue;
+      const sx = 15 + rand() * 8;
+      if (T.distTo(x, z) < sx * 0.55 + 6) continue;
+      cliffCell.add(ck);
+      items.push({ kind: 'cliff', v: Math.floor(rand() * 2), x: x + vx * 2, z: z + vz * 2, y: SEA - 1.2, sx, sy: Math.min((h + 0.3) / 0.72, 24), sz: 7 + rand() * 5, r: Math.atan2(vx, vz) });
+    } else if (ns >= 2 && rand() < 0.45) {                                          // au bord de l'eau : amas massifs
+      const mk = `${Math.floor(x / 34)},${Math.floor(z / 46)}`; if (massCell.has(mk)) continue;
+      const s = 9 + rand() * 13; if (T.distTo(x, z) < s * 0.6 + 6) continue;
+      massCell.add(mk);
+      const cx = x + (rand() - 0.5) * 8, cz = z + (rand() - 0.5) * 8;
+      items.push({ kind: 'massif', v: Math.floor(rand() * 3), x: cx, z: cz, y: Math.max(T.heightAt(cx, cz), SEA - 1.2) - s * 0.06, sx: s * (0.9 + rand() * 0.3), sy: s * (0.7 + rand() * 0.45), sz: s * (0.85 + rand() * 0.3), r: rand() * 6.28 });
+      for (let k = 0, nk = 1 + Math.floor(rand() * 3); k < nk; k++) {              // satellites
+        const a = rand() * 6.28, rr = s * (0.55 + rand() * 0.35), q = 2.5 + rand() * 4, px = cx + Math.cos(a) * rr, pz = cz + Math.sin(a) * rr;
+        if (T.distTo(px, pz) < q * 0.6 + 5) continue;
+        items.push({ kind: rand() < 0.4 ? 'tor' : 'chaos', v: Math.floor(rand() * 2), x: px, z: pz, y: Math.max(T.heightAt(px, pz), SEA - 1.4) - q * 0.12, sx: q, sy: q * (0.7 + rand() * 0.4), sz: q * (0.9 + rand() * 0.2), r: rand() * 6.28 });
+      }
+    }
+  }
   for (let j = 1; j < CM.ny - 1; j++) for (let i = 1; i < CM.nx - 1; i++) {
     if (CD[j * CM.nx + i] !== 3) continue;
     const lat = CM.latN - j * CM.step, lon = CM.lonW + i * CM.step, [x, z] = T.toXZ(lat, lon);
@@ -170,16 +220,16 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     const r = rand(), jx = x + (rand() - 0.5) * 6, jz = z + (rand() - 0.5) * 8;
     if (nearRoad(jx, jz)) continue;
     const g = Math.max(T.heightAt(jx, jz), SEA - 1.6);
-    if (land > 0 && r < 0.22) {                      // front de côte : chaos et tors (blocs empilés)
+    if (land > 0 && r < 0.12) {                      // front de côte : chaos et tors (blocs empilés)
       const s = 4 + rand() * 6, tor = rand() < 0.35;
       items.push({ kind: tor ? 'tor' : 'chaos', v: Math.floor(rand() * (tor ? 2 : 3)), x: jx, z: jz, y: g - s * 0.12, sx: s * (0.9 + rand() * 0.3), sy: s * (0.75 + rand() * 0.4), sz: s * (0.9 + rand() * 0.3), r: rand() * 6.28 });
-    } else if (r < 0.065) {                         // platier : dalles larges et basses
+    } else if (r < 0.045) {                         // platier : dalles larges et basses
       const s = 7 + rand() * 9;
       items.push({ kind: 'slab', v: Math.floor(rand() * 2), x: jx, z: jz, y: g - 0.2, sx: s, sy: 5 + rand() * 4, sz: s * (0.7 + rand() * 0.4), r: rand() * 6.28 });
-    } else if (r < 0.13 + sea * 0.012) {             // chaos isolés dans l'estran
+    } else if (r < 0.09 + sea * 0.01) {             // chaos isolés dans l'estran
       const s = 2.5 + rand() * 4;
       items.push({ kind: 'chaos', v: Math.floor(rand() * 3), x: jx, z: jz, y: g - s * 0.15, sx: s, sy: s * (0.6 + rand() * 0.4), sz: s * (0.8 + rand() * 0.3), r: rand() * 6.28 });
-    } else if (r < 0.18) {                          // blocs et galets
+    } else if (r < 0.13) {                          // blocs et galets
       const s = 0.6 + rand() * 1.6;
       items.push({ kind: 'boulder', v: Math.floor(rand() * 3), small: s < 1.1, x: jx, z: jz, y: g - s * 0.12, sx: s * 2, sy: s * 2, sz: s * 2, r: rand() * 6.28 });
     }
@@ -193,7 +243,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     (grp.get(gk) || grp.set(gk, []).get(gk)).push(it);
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-  const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.06, 0.97, 0.86), new THREE.Color(0.92, 0.92, 0.94), new THREE.Color(1.1, 0.92, 0.8)];
+  const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.04, 0.99, 0.92), new THREE.Color(0.95, 0.96, 0.98), new THREE.Color(1.07, 0.96, 0.86)];
   for (const it of items) {
     seed = Math.floor(Math.abs(it.x * 13 + it.z * 7)) % 2147483646 + 1;
     q.setFromEuler(e.set((rand() - 0.5) * 0.25, it.r, (rand() - 0.5) * 0.25));
@@ -215,7 +265,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
       if (small === '1') { entry.small.push(mk(sh.far, list)); continue; }
       const nm = mk(sh.near, list), fm = mk(sh.far, list);
       list.forEach((it, i) => it.slots.push([nm, i], [fm, i]));
-      entry.near.push(nm); entry.far.push(fm); entry.farMax.push(kind === 'boulder' ? 600 : 2200);
+      entry.near.push(nm); entry.far.push(fm); entry.farMax.push(kind === 'boulder' ? 600 : kind === 'massif' || kind === 'cliff' ? 3500 : 1800);
     }
     lods.push(entry);
   }
@@ -256,5 +306,5 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     for (const h of heroes.values()) { h.instanceMatrix.needsUpdate = true; if (h.instanceColor) h.instanceColor.needsUpdate = true; }
   };
   const counts = items.reduce((a, it) => { const k = it.small ? 'pebble' : it.kind; a[k] = (a[k] || 0) + 1; return a; }, {});
-  return { items: items.length, counts, chunks: lods.length, meshes: calls, update, trisHero: shapes.chaos[0].hero.index.count / 3, trisNear: shapes.chaos[0].near.index.count / 3, trisFar: shapes.chaos[0].far.index.count / 3 };
+  return { all: items, items: items.length, counts, chunks: lods.length, meshes: calls, update, trisHero: shapes.chaos[0].hero.index.count / 3, trisNear: shapes.chaos[0].near.index.count / 3, trisFar: shapes.chaos[0].far.index.count / 3 };
 }
