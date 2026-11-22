@@ -16,6 +16,7 @@ import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE
 import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNormandyCows, addNormandyHouses, NORMANDY_ZONE_COLORS } from './normandy.js';
 import { addNormandyChurches } from './normandy-churches.js';
 import { addGraniteCoast } from './coast-rocks.js';
+import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
 import { buildTcx, saveFile, toLatLon } from './export.js';
@@ -86,7 +87,9 @@ const ROUTES = {
     cameraFar: 6500,
     setupDecor: (scene, track, terrain) => {
       console.log('Verges recoloured:', recolorVerges(scene));
-      console.log('Buildings:', addCoastBuildings(scene, track, terrain));
+      const town = addCoastTown(scene, track, terrain); const { debug: townDbg, ...townLog } = town;
+      if (localStorage.getItem('vv.debug') === '1') window._town = townDbg;
+      console.log('Town:', JSON.stringify(townLog));
       const granite = addGraniteCoast(scene, track, terrain);
       window._coastUpdaters = [granite.update];
       if (localStorage.getItem('vv.debug') === '1') window._granite = granite;

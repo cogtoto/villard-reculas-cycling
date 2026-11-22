@@ -44,7 +44,8 @@ export async function preloadCoast(meta) {
     fetch(meta.buildings).then((r) => r.json()),
     loadImageData(meta.cls.rockmask.png),
   ]);
-  return { cls, field, color, buildings, rockmask };
+  const features = meta.features ? await fetch(meta.features).then((r) => r.json()).catch(() => null) : null;
+  return { cls, field, color, buildings, rockmask, features };
 }
 
 export function buildCoastTerrain(scene, track, dem, assets) {
@@ -100,6 +101,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     return { d: Math.sqrt(best), y };
   };
   const distTo = (x, z) => nearest(x, z, 1).d;
+  const distNear = (x, z, maxD = 300) => nearest(x, z, Math.ceil(maxD / CELL)).d;   // recherche élargie (distTo ne voit qu'à ~40-80 m)
 
   // --- Relief : MNT + classes IGN, route toujours dégagée et affleurante
   const naturalY = (x, z) => {
@@ -281,7 +283,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
   const box = new THREE.Box3(); pts.forEach((p) => box.expandByPoint(new THREE.Vector3(p.x, 0, p.z)));
   const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
   const res = {
-    meta: M, land, sea: sea.mesh, seaMat: sea.mat, SEA, classify, classAt, isLand, distTo, heightAt, demAt, seaDistAt, toXZ, toLL,
+    meta: M, land, sea: sea.mesh, seaMat: sea.mat, SEA, classify, classAt, isLand, distTo, distNear, heightAt, demAt, seaDistAt, toXZ, toLL,
     houses: [], center, span: Math.max(size.x, size.z), assets,
   };
   if (localStorage.getItem('vv.debug') === '1') window._coastTerrain = res; // audit hook (prototype)
@@ -523,7 +525,7 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
     for (let j = 0; j < CM.ny; j += 2) for (let i = 0; i < CM.nx; i += 2) {
       if (CD[j * CM.nx + i] !== 6 || rand() > 0.55) continue;
       const [x0, z0] = terrain.toXZ(CM.latN - j * CM.step, CM.lonW + i * CM.step), x = x0 + (rand() - 0.5) * 9, z = z0 + (rand() - 0.5) * 12;
-      const dr = terrain.distTo(x, z); if (dr < 6.5 || dr > 260) continue;
+      const dr = terrain.distNear(x, z, 280); if (dr < 6.5 || dr > 260) continue;   // (bug c2 : distTo ne cherchait qu'à ~40-80 m -> aucun pin ajouté)
       if (terrain._onBuilding && terrain._onBuilding(x, z)) continue;
       pines.push({ x, y: terrain.heightAt(x, z), z, s: 0.8 + rand() * 0.6 });
     } }

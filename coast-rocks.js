@@ -25,10 +25,10 @@ function sculptBlock(sd, detail, S, opt = {}) {
   const g = weldedSphere(detail), p = g.attributes.position, n = p.count, idx = g.index.array;
   const ox = rand() * 50, oy = rand() * 50, oz = rand() * 50, pw = opt.pw ?? (3 + rand() * 1.5);
   const cuts = [];
-  for (let c = 0; c < (opt.cuts ?? 3); c++) {
+  for (let c = 0; c < (opt.cuts ?? 4); c++) {
     const a = rand() * Math.PI * 2, up = rand() < 0.3;
     const v = up ? new THREE.Vector3((rand() - 0.5) * 0.4, 1, (rand() - 0.5) * 0.4) : new THREE.Vector3(Math.cos(a), (rand() - 0.5) * 0.3, Math.sin(a));
-    cuts.push({ n: v.normalize(), o: 0.7 + rand() * 0.25 });
+    cuts.push({ n: v.normalize(), o: 0.62 + rand() * 0.25 });
   }
   const v = new THREE.Vector3(), d = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
@@ -40,7 +40,7 @@ function sculptBlock(sd, detail, S, opt = {}) {
     const sheet = Math.pow(1 - Math.abs(Math.sin(d.y * (opt.sheets ?? 5) + big * 2)), 10);   // feuilletage horizontal
     const r = (1 + big * 0.2 + mid * 0.09 - ridge * 0.09 - sheet * 0.06) / L;
     v.set(d.x * r * S[0], d.y * r * S[1], d.z * r * S[2]);
-    for (const c of cuts) { const t = v.dot(c.n) - c.o * (Math.abs(c.n.y) > 0.6 ? S[1] : (S[0] + S[2]) / 2); if (t > 0) v.addScaledVector(c.n, -t * 0.85); }
+    for (const c of cuts) { const t = v.dot(c.n) - c.o * (Math.abs(c.n.y) > 0.6 ? S[1] : (S[0] + S[2]) / 2); if (t > 0) v.addScaledVector(c.n, -t); }   // diaclases franches (faces planes, arêtes vives)
     if (opt.flatTop && v.y > opt.flatTop * S[1]) v.y = opt.flatTop * S[1] + (v.y - opt.flatTop * S[1]) * 0.3;
     const base = -0.6 * S[1]; if (v.y < base) v.y = base + (v.y - base) * 0.25;
     p.setXYZ(i, v.x, v.y, v.z);
@@ -51,7 +51,7 @@ function sculptBlock(sd, detail, S, opt = {}) {
   { const Q = Float32Array.from(P);
     for (let i = 0; i < n; i++) {
       let sx = 0, sy = 0, sz = 0; for (const j of nb[i]) { sx += Q[j * 3]; sy += Q[j * 3 + 1]; sz += Q[j * 3 + 2]; }
-      const k = nb[i].size, w = 0.35;
+      const k = nb[i].size, w = 0.18;
       P[i * 3] = Q[i * 3] * (1 - w) + (sx / k) * w; P[i * 3 + 1] = Q[i * 3 + 1] * (1 - w) + (sy / k) * w; P[i * 3 + 2] = Q[i * 3 + 2] * (1 - w) + (sz / k) * w;
     } }
   g.computeVertexNormals();
@@ -103,7 +103,7 @@ function buildShape(kind, sd, detail) {
     let x = -0.5;
     while (x < 0.45) {
       const w = 0.09 + rand() * 0.08, h = 0.3 + rand() * 0.25, zb = -0.08 + (rand() - 0.5) * 0.22; x += w;
-      add([w * 1.1, h, 0.24 + rand() * 0.12], [x, h * 0.75, zb], (rand() - 0.5) * 0.5, { pw: 2.8 + rand() * 1.4, cuts: 4, sheets: 5 + rand() * 3, flatTop: rand() < 0.5 ? 0.55 : undefined });
+      add([w * 1.1, h, 0.3 + rand() * 0.08], [x, h * 0.75, zb - 0.14], (rand() - 0.5) * 0.5, { pw: 2.8 + rand() * 1.4, cuts: 4, sheets: 5 + rand() * 3, flatTop: 0.5 });
       if (rand() < 0.6) add([0.08 + rand() * 0.06, 0.1 + rand() * 0.1, 0.1 + rand() * 0.05], [x + (rand() - 0.5) * 0.1, 0.05, 0.22 + rand() * 0.18], rand() * 6, { pw: 3 });
       x += w * (0.55 + rand() * 0.4);
     }
@@ -120,7 +120,7 @@ function buildShape(kind, sd, detail) {
   return g;
 }
 
-function graniteMaterial(SEA) {
+function graniteMaterial(SEA, cliff = false) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uSea = { value: SEA };
@@ -149,6 +149,10 @@ function graniteMaterial(SEA) {
         c = mix(c, vec3(0.22, 0.13, 0.035), lichY * 0.5);
         float lichW = smoothstep(0.3, 0.16, lp) * (0.3 + up * 0.7);                         // lichen gris-blanc
         c = mix(c, vec3(0.2, 0.2, 0.18), lichW * 0.35);
+        float rust = smoothstep(0.55, 0.8, rn(vec3(vRW.x * 0.6, vRW.y * 0.12, vRW.z * 0.6) + 11.0)) * (0.6 + 0.4 * n2);   // coulures d'oxyde de fer
+        c = mix(c, c * vec3(1.45, 0.92, 0.62), rust * 0.75);
+        ${cliff ? `float top = smoothstep(0.72, 0.9, up) * smoothstep(uSea + 2.5, uSea + 4.0, vRW.y) * smoothstep(0.25, 0.45, rn(vRW * 0.5 + 5.0) * 0.6 + up * 0.5);
+        c = mix(c, mix(vec3(0.06, 0.07, 0.03), vec3(0.11, 0.09, 0.04), n2), top);   // lande rase sur le haut de falaise` : ''}
         float wet = 1.0 - smoothstep(uSea + 0.2, uSea + 1.1 + n1 * 0.5, vRW.y);              // roche mouillée
         c = mix(c, c * 0.5, wet);
         float weed = 1.0 - smoothstep(uSea - 0.2, uSea + 0.45, vRW.y);                      // algues brunes
@@ -169,6 +173,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
       hero: buildShape(kind, 100 + k * 17 + kind.length, big ? 3 : 2), near: buildShape(kind, 100 + k * 17 + kind.length, 1),
       far: buildShape(kind, 100 + k * 17 + kind.length, 0) }));
   }
+  const cliffTop = shapes.cliff.reduce((m, sh) => { sh.near.computeBoundingBox(); return m + sh.near.boundingBox.max.y * 0.92 / shapes.cliff.length; }, 0);
   // masque « proche du tracé » (≤ 700 m) sur grille 50 m
   const G = 50, near = new Set();
   for (let i = 0; i < track.pts.length; i++) {
@@ -192,10 +197,10 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
       const ck = `${Math.floor(x / 26)},${Math.floor(z / 26)}`; if (cliffCell.has(ck)) continue;
       let top = -9; for (const r of [8, 12]) top = Math.max(top, T.heightAt(x - vx * r, z - vz * r));
       const h = top - SEA; if (h < 3) continue;
-      const sx = 15 + rand() * 8;
-      if (T.distTo(x, z) < sx * 0.55 + 6) continue;
+      const sx = 15 + rand() * 8, sz = 14 + rand() * 6;
+      if (T.distTo(x, z) < Math.max(sx * 0.55, sz * 0.75) + 6) continue;
       cliffCell.add(ck);
-      items.push({ kind: 'cliff', v: Math.floor(rand() * 2), x: x + vx * 2, z: z + vz * 2, y: SEA - 1.2, sx, sy: Math.min((h + 0.3) / 0.72, 24), sz: 7 + rand() * 5, r: Math.atan2(vx, vz) });
+      items.push({ kind: 'cliff', v: Math.floor(rand() * 2), x: x + vx * 2, z: z + vz * 2, y: SEA - 1.2, sx, sy: Math.min((h + 0.2) / cliffTop, 24), sz, r: Math.atan2(vx, vz) });
     } else if (ns >= 2 && rand() < 0.45) {                                          // au bord de l'eau : amas massifs
       const mk = `${Math.floor(x / 34)},${Math.floor(z / 46)}`; if (massCell.has(mk)) continue;
       const s = 9 + rand() * 13; if (T.distTo(x, z) < s * 0.6 + 6) continue;
@@ -235,7 +240,8 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     }
   }
   // instanciation par carrés de 300 m × forme × LOD (moyen / loin) + « héros » détaillés dynamiques (< 60 m)
-  const mat = graniteMaterial(SEA), C = 300, chunks = new Map();
+  const mat = graniteMaterial(SEA), cliffMat = graniteMaterial(SEA, true), C = 300, chunks = new Map();
+  const cliffGeos = new Set(shapes.cliff.flatMap((sh) => [sh.hero, sh.near, sh.far])), matFor = (g) => (cliffGeos.has(g) ? cliffMat : mat);
   for (const it of items) {
     const k = `${Math.floor(it.x / C)},${Math.floor(it.z / C)}`;
     if (!chunks.has(k)) chunks.set(k, { cx: (Math.floor(it.x / C) + 0.5) * C, cz: (Math.floor(it.z / C) + 0.5) * C, groups: new Map() });
@@ -243,17 +249,17 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     (grp.get(gk) || grp.set(gk, []).get(gk)).push(it);
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-  const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.04, 0.99, 0.92), new THREE.Color(0.95, 0.96, 0.98), new THREE.Color(1.07, 0.96, 0.86)];
+  const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.04, 0.99, 0.92), new THREE.Color(0.95, 0.96, 0.98), new THREE.Color(1.07, 0.96, 0.86), new THREE.Color(1.18, 0.9, 0.72)];   // + granit rouillé (Le Pouliguen)
   for (const it of items) {
     seed = Math.floor(Math.abs(it.x * 13 + it.z * 7)) % 2147483646 + 1;
     q.setFromEuler(e.set((rand() - 0.5) * 0.25, it.r, (rand() - 0.5) * 0.25));
     it.m = new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z), q.clone(), new THREE.Vector3(it.sx, it.sy, it.sz));
-    it.c = col.copy(tint[Math.floor(rand() * 4)]).multiplyScalar(0.92 + rand() * 0.14).clone();
+    it.c = col.copy(tint[Math.floor(rand() * 5)]).multiplyScalar(0.92 + rand() * 0.14).clone();
     it.slots = [];
   }
   const lods = []; let calls = 0;
   const mk = (geo, list, n = list.length) => {
-    const im = new THREE.InstancedMesh(geo, mat, n);
+    const im = new THREE.InstancedMesh(geo, matFor(geo), n);
     list.forEach((it, i) => { im.setMatrixAt(i, it.m); im.setColorAt(i, it.c); });
     im.computeBoundingSphere(); im.receiveShadow = true; im.castShadow = false; im.visible = false;
     scene.add(im); calls++; return im;
@@ -272,7 +278,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
   // héros : maillages détaillés partagés, remplis avec les blocs proches de la caméra
   const HERO_R = 60, CAP = 96, heroes = new Map();
   for (const kind of Object.keys(shapes)) shapes[kind].forEach((sh, v) => {
-    const im = new THREE.InstancedMesh(sh.hero, mat, CAP); im.count = 0; im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
+    const im = new THREE.InstancedMesh(sh.hero, matFor(sh.hero), CAP); im.count = 0; im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
     scene.add(im); calls++; heroes.set(`${kind}:${v}`, im);
   });
   const grid = new Map(), HG = 50;

@@ -54,5 +54,6 @@
   "h": 2048
  },
  "sea": 0.2,
- "buildings": "/coast-croisic-buildings.json"
+ "buildings": "/coast-croisic-buildings.json",
+ "features": "/coast-croisic-features.json"
 }
