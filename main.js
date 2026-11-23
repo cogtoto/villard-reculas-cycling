@@ -88,7 +88,7 @@ const ROUTES = {
     setupAtmosphere: (scene, renderer, sun, sunDir) => coastAtmosphere(scene, renderer, sun, sunDir),
     cameraFar: 6500,
     roadStyle: 'coast',
-    trackOpts: { snapDist: 20 },
+    trackOpts: { snapDist: 20, preferSeaward: true },
     setupDecor: (scene, track, terrain) => {
       console.log('Verges recoloured:', recolorVerges(scene));
       const town = addCoastTown(scene, track, terrain); const { debug: townDbg, ...townLog } = town;

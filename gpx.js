@@ -104,6 +104,55 @@ export function mergeOverlaps(pts, snapDist = 9, step = 8, minGap = 150) {
   return out;
 }
 
+// Sur un boulevard à deux chaussées (baie de La Baule), déplace le tracé
+// landward sur la chaussée côté mer avant la fusion, pour que l'aller et le
+// retour suivent le même axe, celui le plus proche de la plage.
+// box : [latS, latN, lonW, lonE] ; côté mer = latitude plus faible (sud).
+export function preferSeawardOverlaps(pts, snapDist = 20, opts = {}) {
+  const origin = opts.origin || pts.origin;
+  if (!origin) return pts;
+  const box = opts.box || [47.276, 47.284, -2.407, -2.372];
+  const R = 6371000, k = Math.cos((origin.lat0 * Math.PI) / 180);
+  const toLL = (p) => [origin.lat0 - (p.z / R) * 180 / Math.PI, origin.lon0 + (p.x / (R * k)) * 180 / Math.PI];
+  const inBox = (p) => { const [lat, lon] = toLL(p); return lat >= box[0] && lat <= box[1] && lon >= box[2] && lon <= box[3]; };
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+  const minGap = opts.minGap ?? 150, cell = 40, key = (cx, cz) => cx + ',' + cz, grid = new Map();
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i], B = pts[i + 1];
+    const x0 = Math.floor(Math.min(A.x, B.x) / cell), x1 = Math.floor(Math.max(A.x, B.x) / cell);
+    const z0 = Math.floor(Math.min(A.z, B.z) / cell), z1 = Math.floor(Math.max(A.z, B.z) / cell);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const kk = key(x, z); (grid.get(kk) || grid.set(kk, []).get(kk)).push(i);
+    }
+  }
+  const out = pts.map((p) => ({ ...p }));
+  let moved = 0;
+  for (let i = 0; i < out.length; i++) {
+    if (!inBox(out[i])) continue;
+    const P = pts[i]; // cherche dans l'original, pour ne pas courir après un tracé déjà déplacé
+    let best = snapDist, bp = null, seaLat = toLL(P)[0];
+    const cx = Math.floor(P.x / cell), cz = Math.floor(P.z / cell);
+    for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) for (const id of grid.get(key(x, z)) || []) {
+      if (Math.abs(cum[id] - cum[i]) < minGap) continue;
+      const A = pts[id], B = pts[id + 1], dx = B.x - A.x, dz = B.z - A.z, L2 = dx * dx + dz * dz || 1e-9;
+      const pv = pts[Math.max(0, i - 1)], mx = P.x - pv.x, mz = P.z - pv.z, ml = Math.hypot(mx, mz) || 1;
+      if (Math.abs((mx * dx + mz * dz) / (ml * Math.sqrt(L2))) < 0.8) continue;
+      const t = Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.z - A.z) * dz) / L2));
+      const qx = A.x + dx * t, qz = A.z + dz * t, d = Math.hypot(P.x - qx, P.z - qz);
+      if (d >= best) continue;
+      const mid = { x: qx, z: qz }, lat = toLL(mid)[0];
+      if (lat >= seaLat - 1e-8) continue; // l'autre n'est pas plus au sud (côté mer)
+      if (!inBox(mid)) continue;
+      best = d; bp = { x: qx, y: A.y + (B.y - A.y) * t, z: qz }; seaLat = lat;
+    }
+    if (bp) { out[i].x = bp.x; out[i].y = bp.y; out[i].z = bp.z; moved++; }
+  }
+  out.origin = pts.origin;
+  out.movedSeaward = moved;
+  return out;
+}
+
 // Altitude lissée (moyenne glissante) puis distances cumulées.
 export function buildTrack(raw, maxPts = 1200, opts = {}) {
   const snapDist = opts.snapDist ?? 9;
@@ -114,7 +163,10 @@ export function buildTrack(raw, maxPts = 1200, opts = {}) {
     for (let j = Math.max(0, i - w); j <= Math.min(local.length - 1, i + w); j++) { s += local[j].y; n++; }
     return { ...p, y: s / n };
   });
-  const pts = mergeOverlaps(simplify(sm, maxPts), snapDist);
+  let pts = simplify(sm, maxPts);
+  pts.origin = local.origin;
+  if (opts.preferSeaward) pts = preferSeawardOverlaps(pts, snapDist, { origin: local.origin, box: opts.seawardBox });
+  pts = mergeOverlaps(pts, snapDist);
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
   return { pts, cum, length: cum[cum.length - 1], rawCount: raw.length, origin: local.origin };

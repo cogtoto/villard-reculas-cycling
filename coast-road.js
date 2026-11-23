@@ -125,12 +125,30 @@ function seaSign(terrain, p, nx, nz) {
   return sea >= 0 ? 1 : -1;
 }
 
-function apronReach(terrain, p, nx, nz, sg) {
+function apronReach(terrain, p, nx, nz, sg, stop = (k) => k === 1 || k === 2 || k === 8 || k === 7) {
   for (let r = 4; r <= APRON_MAX; r += 1) {
     const k = terrain.classAt(p.x + nx * sg * r, p.z + nz * sg * r);
-    if (k === 1 || k === 2 || k === 8) return Math.max(6, r - 2); // s'arrête avant plage / mer
+    if (stop(k)) return Math.max(6, r - 2); // s'arrête avant plage / mer / bâtiments
   }
   return APRON_MAX;
+}
+
+function nudgeOffBeach(pts, normals, terrain) {
+  let n = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const [lat, lon] = terrain.toLL(p.x, p.z);
+    // uniquement la baie de La Baule : ailleurs (ports, estran) on ne déplace pas le tracé
+    if (lat < 47.276 || lat > 47.284 || lon < -2.407 || lon > -2.372) continue;
+    const k0 = terrain.classAt(p.x, p.z);
+    if (k0 !== 1 && k0 !== 2 && k0 !== 8) continue;
+    const [nx, nz] = normals[i], sea = seaSign(terrain, p, nx, nz);
+    for (let r = 1; r <= 10; r++) {
+      const x = p.x - nx * sea * r, z = p.z - nz * sea * r, k = terrain.classAt(x, z);
+      if (k !== 1 && k !== 2 && k !== 8) { p.x = x; p.z = z; n++; break; }
+    }
+  }
+  return n;
 }
 
 
@@ -162,6 +180,8 @@ function makeClassicAsphalt() {
 export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   const { pts, cum } = track, n = pts.length, h = width / 2, side = THREE.DoubleSide;
   const normals = normalsOf(pts);
+  const nudged = nudgeOffBeach(pts, normals, terrain);
+  if (nudged) normalsOf(pts).forEach((v, i) => { normals[i] = v; });
   const urban = urbanMask(track, terrain);
   const live = liveIndices(pts);
   const townIdx = [], countryIdx = [];
@@ -193,8 +213,9 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
     const g = ribbon(pts, cum, normals, h + OVER, -h - OVER, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, countryIdx);
     const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt, ...matOpts, alphaTest: 0.5 }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
-    const texDown = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false);
-    const texUp = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, true);
+    const turf = { meadow: [142, 160, 104], meadowDark: [118, 140, 86] }; // moins acidulé que Villard, plus proche du gazon côtier
+    const texDown = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false, turf);
+    const texUp = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, true, turf);
     const shMat = (map) => new THREE.MeshStandardMaterial({
       map, roughness: 1, side, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4
@@ -222,20 +243,21 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
     }
   }
 
-  // Baie de La Baule : l'autre chaussée (12–17 m côté mer) a été fusionnée.
-  // On recouvre le terre-plein et l'ancienne bande d'asphalte par une promenade
-  // puis de la pelouse, sans avancer sur la plage.
+  // Baie de La Baule : la chaussée unique est côté mer. On recouvre l'ancienne
+  // bande landward (côté immeubles) par une promenade puis de la pelouse,
+  // sans avancer sur la plage ni sur les bâtiments.
   const apronPave = [], apronLawn = [];
+  const stopLand = (k) => k === 7 || k === 1 || k === 2 || k === 8;
   for (let i = 0; i < n - 1; i++) {
     if (pts[i].dup || pts[i + 1].dup) continue;
     const lon0 = terrain.toLL(pts[i].x, pts[i].z)[1], lon1 = terrain.toLL(pts[i + 1].x, pts[i + 1].z)[1];
     if (lon0 > -2.372 && lon1 > -2.372) continue;           // trop à l'est (Pornichet hors baie large)
     if (lon0 < -2.407 && lon1 < -2.407) continue;           // ouest de la baie
-    // seulement là où un aller-retour parallèle existait (~km 6–8.8)
     if (!urban[i] && !urban[i + 1]) continue;
-    const sg = seaSign(terrain, pts[i], normals[i][0], normals[i][1]);
-    const reach = Math.min(apronReach(terrain, pts[i], normals[i][0], normals[i][1], sg),
-      apronReach(terrain, pts[i + 1], normals[i + 1][0], normals[i + 1][1], sg));
+    const sea = seaSign(terrain, pts[i], normals[i][0], normals[i][1]);
+    const sg = -sea; // vers les immeubles, pas vers la mer
+    const reach = Math.min(apronReach(terrain, pts[i], normals[i][0], normals[i][1], sg, stopLand),
+      apronReach(terrain, pts[i + 1], normals[i + 1][0], normals[i + 1][1], sg, stopLand));
     if (reach < h + TOWN_VERGE + 3) continue;
     const k = i * 2, tri = [k, k + 2, k + 1, k + 1, k + 2, k + 3];
     apronPave.push({ i, sg, inner: sg * (h + TOWN_VERGE - 0.05), outer: sg * (h + TOWN_VERGE + APRON_PAVE), tri });
@@ -274,7 +296,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   }));
 
   const townM = townIdx.length / 6, countryM = countryIdx.length / 6, liveM = live.length / 6;
-  const info = { town: townM | 0, country: countryM | 0, live: liveM | 0, apronPave: paveN, apronLawn: lawnN };
+  const info = { town: townM | 0, country: countryM | 0, live: liveM | 0, apronPave: paveN, apronLawn: lawnN, nudgedOffBeach: nudged };
   console.log('Coast road:', JSON.stringify(info));
   if (typeof window !== 'undefined') window._coastRoad = info;
   return info;
