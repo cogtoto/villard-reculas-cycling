@@ -180,17 +180,19 @@ function boatGeometry(sail) {
     idx.push(a, b, b + 2, a, b + 2, a + 2, a + 1, a + 3, b + 3, a + 1, b + 3, b + 1, a + 2, b + 2, b + 3, a + 2, b + 3, a + 3, a, a + 1, b + 1, a, b + 1, b); }
   idx.push(0, 2, 3, 0, 3, 1);
   let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g = g.toNonIndexed(); g.computeVertexNormals();
-  const cols = []; const nP = g.attributes.position.count; for (let i = 0; i < nP; i++) { const y = g.attributes.position.getY(i); cols.push(...(y > D * 0.55 ? [0.85, 0.8, 0.7] : y < -D * 0.2 ? [0.6, 0.12, 0.08] : [1, 1, 1])); }
+  // blanc ACES (exposure 1.15) : albédo ~0.82, ni gris ni brûlé ; fond de coque à peine plus soutenu
+  const W = [0.84, 0.83, 0.80], Wd = [0.78, 0.77, 0.74];
+  const cols = []; const nP = g.attributes.position.count; for (let i = 0; i < nP; i++) { const y = g.attributes.position.getY(i); cols.push(...(y < -D * 0.2 ? Wd : W)); }
   g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
   const parts = [g];
   const add = (geo, c, x, y, z) => { geo.translate(x, y, z); const n = geo.attributes.position.count; geo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n).fill(0).flatMap(() => c), 3)); parts.push(geo.toNonIndexed ? geo.index ? geo.toNonIndexed() : geo : geo); };
   if (sail) {
-    add(new THREE.CylinderGeometry(0.006, 0.009, 1.35, 4, 1), [0.9, 0.9, 0.9], 0.05, D * 0.6 + 0.67, 0);
-    add(new THREE.CylinderGeometry(0.006, 0.006, 0.45, 4, 1).rotateZ(Math.PI / 2), [0.3, 0.3, 0.32], -0.17, D * 0.6 + 0.14, 0);
-    add(new THREE.BoxGeometry(0.26, 0.07, 0.2), [0.95, 0.95, 0.93], -0.05, D * 0.6 + 0.035, 0);
+    add(new THREE.CylinderGeometry(0.006, 0.009, 1.35, 4, 1), [0.72, 0.72, 0.70], 0.05, D * 0.6 + 0.67, 0); // mât aluminium
+    add(new THREE.CylinderGeometry(0.006, 0.006, 0.45, 4, 1).rotateZ(Math.PI / 2), [0.32, 0.28, 0.22], -0.17, D * 0.6 + 0.14, 0); // bôme
+    add(new THREE.BoxGeometry(0.26, 0.07, 0.2), [0.84, 0.83, 0.80], -0.05, D * 0.6 + 0.035, 0);
   } else {
-    add(new THREE.BoxGeometry(0.24, 0.16, 0.22), [0.95, 0.95, 0.93], -0.05, D * 0.6 + 0.08, 0);
-    add(new THREE.BoxGeometry(0.2, 0.02, 0.24), [0.25, 0.35, 0.5], -0.05, D * 0.6 + 0.17, 0);
+    add(new THREE.BoxGeometry(0.24, 0.16, 0.22), [0.84, 0.83, 0.80], -0.05, D * 0.6 + 0.08, 0);
+    add(new THREE.BoxGeometry(0.2, 0.02, 0.24), [0.80, 0.79, 0.76], -0.05, D * 0.6 + 0.17, 0);
   }
   const out = mergeSimple(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
   out.computeVertexNormals();
@@ -473,7 +475,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const sail = rand() < 0.55, Lb = sail ? 7 + rand() * 5 : 5 + rand() * 4;
     const bx = Math.cos(0), okW = [[0, 0], [Lb / 2, 0], [-Lb / 2, 0], [0, Lb / 2], [0, -Lb / 2]].every(([u, v]) => T.heightAt(x + u, z + v) < SEA - 0.6);
     if (!okW) continue;                                     // coque jamais posée sur l'estran / la berge
-    boats.push({ x: x + (rand() - 0.5) * 3, z: z + (rand() - 0.5) * 3, ang: rand() * 6.28, L: Lb, sail, col: new THREE.Color(pick([0xffffff, 0xffffff, 0xf4f1ea, 0x1f3550, 0x2e6b4f, 0xb33a2e, 0x2f6fb0], rand())) });
+    boats.push({ x: x + (rand() - 0.5) * 3, z: z + (rand() - 0.5) * 3, ang: rand() * 6.28, L: Lb, sail, col: new THREE.Color(0xffffff) });
   }
   // ---- marais salants de Batz / Guérande : œillets (bassins d'eau salée), talus d'argile, mulons de sel
   const pans = [], mulons = [], panSet = new Set(), PW = 9, PL = 15, PA = 0.42;   // trame orientée comme les salines
