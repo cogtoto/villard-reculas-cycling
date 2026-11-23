@@ -6,6 +6,7 @@ import { stepSpeed } from './physics.js';
 window.THREE = THREE;
 import { createMinimap } from './minimap.js';
 import { setupSky, addClouds, buildRoad } from './decor.js';
+import { buildCoastRoad } from './coast-road.js';
 import { addChalets } from './chalets.js';
 import { addFinishChalet } from './finish-chalet.js';
 import { createRider } from './rider.js';
@@ -86,6 +87,8 @@ const ROUTES = {
     setupTerrain: (scene, track, dem, extra) => buildCoastTerrain(scene, track, dem, extra),
     setupAtmosphere: (scene, renderer, sun, sunDir) => coastAtmosphere(scene, renderer, sun, sunDir),
     cameraFar: 6500,
+    roadStyle: 'coast',
+    trackOpts: { snapDist: 20 },
     setupDecor: (scene, track, terrain) => {
       console.log('Verges recoloured:', recolorVerges(scene));
       const town = addCoastTown(scene, track, terrain); const { debug: townDbg, ...townLog } = town;
@@ -792,7 +795,7 @@ function loadRoute() {
     .then(async ([txt, demMeta, demBuf]) => {
       const dem = { meta: demMeta, data: new Int16Array(demBuf) };
       const extra = route.preload ? await route.preload(demMeta) : null;
-      track = buildTrack(parseGpx(txt), route.maxPts || 1200);
+      track = buildTrack(parseGpx(txt), route.maxPts || 1200, route.trackOpts || {});
       console.log(`GPX ${selectedRoute}: ${track.rawCount} raw pts → ${track.pts.length} pts, ${(track.length / 1000).toFixed(2)} km`);
       
       // Setup lighting based on quality and route type
@@ -815,7 +818,8 @@ function loadRoute() {
       const terrain = route.setupTerrain(scene, track, dem, extra);
       if (terrain.seaMat) seaMat = terrain.seaMat;
       
-      buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic');
+      if (route.roadStyle === 'coast') buildCoastRoad(scene, track, 4, terrain);
+      else buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic');
       groundAt = terrain.heightAt;
       
       // Create minimap (works with real or procedural terrain)

@@ -105,7 +105,8 @@ export function mergeOverlaps(pts, snapDist = 9, step = 8, minGap = 150) {
 }
 
 // Altitude lissée (moyenne glissante) puis distances cumulées.
-export function buildTrack(raw, maxPts = 1200) {
+export function buildTrack(raw, maxPts = 1200, opts = {}) {
+  const snapDist = opts.snapDist ?? 9;
   const local = toLocal(raw);
   const w = 15;
   const sm = local.map((p, i) => {
@@ -113,7 +114,7 @@ export function buildTrack(raw, maxPts = 1200) {
     for (let j = Math.max(0, i - w); j <= Math.min(local.length - 1, i + w); j++) { s += local[j].y; n++; }
     return { ...p, y: s / n };
   });
-  const pts = mergeOverlaps(simplify(sm, maxPts));
+  const pts = mergeOverlaps(simplify(sm, maxPts), snapDist);
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
   return { pts, cum, length: cum[cum.length - 1], rawCount: raw.length, origin: local.origin };
