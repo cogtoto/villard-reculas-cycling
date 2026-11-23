@@ -15,6 +15,17 @@ function vnoise(x, y) {
 let seed = 7;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
+// Cells (default 50 m) within radiusM of the track — cheap reject before distNear.
+export function nearTrackCells(track, radiusM, cell = 50) {
+  const near = new Set(), R = Math.ceil(radiusM / cell) + 1;
+  for (const p of track.pts) {
+    const cx = Math.floor(p.x / cell), cz = Math.floor(p.z / cell);
+    for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) {
+      if (a * a + b * b <= R * R) near.add((cx + a) + ',' + (cz + b));
+    }
+  }
+  return { has: (x, z) => near.has(Math.floor(x / cell) + ',' + Math.floor(z / cell)), set: near, cell };
+}
 export const COAST_ZONE_COLORS = {
   sea: 'rgba(40,120,180,.85)', beach: 'rgba(235,220,170,.9)', rocks: 'rgba(120,112,100,.9)',
   saltpan: 'rgba(170,200,205,.9)', marsh: 'rgba(150,155,120,.85)', wood: 'rgba(55,100,50,.85)',
@@ -146,17 +157,19 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     const s = stepOf(ti, tj);
     for (let j = tj * tH; j <= (tj + 1) * tH; j += s) for (let i = ti * tW; i <= (ti + 1) * tW; i += s) need[j * (SX + 1) + i] = 1;
   }
+  { const t0 = performance.now(); let nv = 0;
   for (let j = 0; j <= SZ; j++) for (let i = 0; i <= SX; i++) {
-    const k = j * (SX + 1) + i; if (!need[k]) continue;
+    const k = j * (SX + 1) + i; if (!need[k]) continue; nv++;
     const x = X0 + i * cellX, z = Z0 + j * cellZ;
     let y = naturalY(x, z);
     const r = roadLimits(x, z);
     if (r.d < 120) {
-      if (r.d < 90) y = Math.max(y, r.y - 0.12 - Math.max(0, r.d - 6) * 0.25); // pas de route « suspendue »
-      y = Math.min(y, r.cap);                                         // jamais au-dessus d'une chaussée (prioritaire)
+      if (r.d < 90) y = Math.max(y, r.y - 0.12 - Math.max(0, r.d - 6) * 0.25);
+      y = Math.min(y, r.cap);
     }
     hy[k] = y;
   }
+  console.log('PHASE terrain-height-grid', (performance.now() - t0).toFixed(0) + 'ms', 'verts', nv, 'SX,SZ', SX, SZ); }
   const heightAt = (x, z) => {
     const gx = (x - X0) / cellX, gz = (z - Z0) / cellZ;
     const ti = Math.max(0, Math.min(TX - 1, Math.floor(gx / tW))), tj = Math.max(0, Math.min(TZ - 1, Math.floor(gz / tH))), s = stepOf(ti, tj);
@@ -526,14 +539,17 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
     if (k === 6) pines.push({ x, y, z, s: 0.8 + rand() * 0.6 }); else shrubs.push({ x, y, z, s: 0.7 + rand() * 0.8 });
   }
   // bois IGN proches du tracé (< 260 m) : semis régulier pour que les pinèdes soient pleines
-  { const CM = terrain.meta.cls, CD = terrain.assets.cls.data;
+  { const t0 = performance.now(); const CM = terrain.meta.cls, CD = terrain.assets.cls.data; let scanned = 0;
+    const nearWood = nearTrackCells(track, 280);
     for (let j = 0; j < CM.ny; j += 2) for (let i = 0; i < CM.nx; i += 2) {
       if (CD[j * CM.nx + i] !== 6 || rand() > 0.55) continue;
       const [x0, z0] = terrain.toXZ(CM.latN - j * CM.step, CM.lonW + i * CM.step), x = x0 + (rand() - 0.5) * 9, z = z0 + (rand() - 0.5) * 12;
-      const dr = terrain.distNear(x, z, 280); if (dr < 6.5 || dr > 260) continue;   // (bug c2 : distTo ne cherchait qu'à ~40-80 m -> aucun pin ajouté)
+      if (!nearWood.has(x, z)) continue; scanned++;
+      const dr = terrain.distNear(x, z, 280); if (dr < 6.5 || dr > 260) continue;
       if (terrain._onBuilding && terrain._onBuilding(x, z)) continue;
       pines.push({ x, y: terrain.heightAt(x, z), z, s: 0.8 + rand() * 0.6 });
-    } }
+    }
+    console.log('PHASE veg-ign-wood', (performance.now() - t0).toFixed(0) + 'ms', 'scanned', scanned, 'pines', pines.length); }
   const trunk = new THREE.CylinderGeometry(0.18, 0.3, 1, 4, 1, true); trunk.translate(0, 0.5, 0);
   const crown = new THREE.IcosahedronGeometry(1, 0); crown.scale(1, 0.42, 1);   // pin parasol : houppier plat
   const bush = new THREE.IcosahedronGeometry(1, 0); bush.translate(0, 0.6, 0);

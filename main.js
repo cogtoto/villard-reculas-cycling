@@ -89,16 +89,19 @@ const ROUTES = {
     cameraFar: 6500,
     roadStyle: 'coast',
     trackOpts: { snapDist: 20, preferSeaward: true },
-    setupDecor: (scene, track, terrain) => {
+    setupDecor: async (scene, track, terrain, progress) => {
       console.log('Verges recoloured:', recolorVerges(scene));
+      if (progress) await progress('Towns and harbours…', 0.55);
       const town = addCoastTown(scene, track, terrain); const { debug: townDbg, ...townLog } = town;
       if (localStorage.getItem('vv.debug') === '1') window._town = townDbg;
       (window._coastUpdaters = window._coastUpdaters || []).push(town.update);
       console.log('Town:', JSON.stringify(townLog));
+      if (progress) await progress('Rocks…', 0.75);
       const granite = addGraniteCoast(scene, track, terrain);
       (window._coastUpdaters = window._coastUpdaters || []).push(granite.update);
       if (localStorage.getItem('vv.debug') === '1') window._granite = granite;
       console.log('Granite:', JSON.stringify({ items: granite.items, counts: granite.counts, chunks: granite.chunks, meshes: granite.meshes, trisHero: granite.trisHero, trisNear: granite.trisNear, trisFar: granite.trisFar }));
+      if (progress) await progress('Trees…', 0.88);
       const veg = addCoastVegetation(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(veg.update);
       console.log('Trees:', JSON.stringify({ pines: veg.pines, shrubs: veg.shrubs }), 'instances');
     },
@@ -470,7 +473,7 @@ function showStats() {
     const name = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10) + '.tcx';
     try {
       // Get current version from package.json or default
-      const appVersion = '0.5.41';
+      const appVersion = '0.5.42';
       const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: appVersion }));
       if (how.startsWith('Saved to')) {
         msg.textContent = `✓ ${how} — also shared`;
@@ -785,8 +788,35 @@ window.veloSideView = (height = 2.4, dist = 16, sign = 1) => {
 
 
 // --- Chargement GPX (appelé après sélection de route) ---
+function openLoadProgress() {
+  let el = document.getElementById('load-progress');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'load-progress';
+    el.innerHTML = '<div style="width:min(420px,86vw);text-align:center;color:#fff;font:16px/1.4 system-ui,sans-serif">'
+      + '<div class="lp-label" style="margin-bottom:12px;opacity:.95">Loading route…</div>'
+      + '<div style="height:8px;background:rgba(255,255,255,.15);border-radius:8px;overflow:hidden">'
+      + '<div class="lp-bar" style="height:100%;width:4%;background:#3da9fc;transition:width .2s"></div></div></div>';
+    Object.assign(el.style, { position: 'fixed', inset: '0', zIndex: '80', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,12,18,.78)' });
+    document.body.appendChild(el);
+  }
+  el.style.display = 'flex';
+  return (label, pct) => {
+    const lab = el.querySelector('.lp-label'), bar = el.querySelector('.lp-bar');
+    if (lab) lab.textContent = label;
+    if (bar) bar.style.width = Math.round(Math.max(0, Math.min(1, pct)) * 100) + '%';
+    return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  };
+}
+function closeLoadProgress() {
+  const el = document.getElementById('load-progress');
+  if (el) el.style.display = 'none';
+}
+
 function loadRoute() {
   const route = ROUTES[selectedRoute];
+  const progress = openLoadProgress();
+  progress('Loading map data…', 0.05);
   Promise.all([
     fetch(route.gpx).then((r) => { if (!r.ok) throw new Error(`GPX HTTP ${r.status}`); return r.text(); }),
     fetch(route.dem.meta).then((r) => r.json()),
@@ -794,8 +824,13 @@ function loadRoute() {
   ])
     .then(async ([txt, demMeta, demBuf]) => {
       const dem = { meta: demMeta, data: new Int16Array(demBuf) };
-      const extra = route.preload ? await route.preload(demMeta) : null;
-      track = buildTrack(parseGpx(txt), route.maxPts || 1200, route.trackOpts || {});
+      const _pt = (n, a) => { const t0 = performance.now(); const r = a(); console.log('PHASE', n, (performance.now() - t0).toFixed(0) + 'ms'); return r; };
+      const _pta = async (n, a) => { const t0 = performance.now(); const r = await a(); console.log('PHASE', n, (performance.now() - t0).toFixed(0) + 'ms'); return r; };
+      const tLoad = performance.now();
+      await progress('Loading landscape…', 0.12);
+      const extra = route.preload ? await _pta('preload', () => route.preload(demMeta)) : null;
+      await progress('Building the track…', 0.2);
+      track = _pt('parse+buildTrack', () => buildTrack(parseGpx(txt), route.maxPts || 1200, route.trackOpts || {}));
       console.log(`GPX ${selectedRoute}: ${track.rawCount} raw pts → ${track.pts.length} pts, ${(track.length / 1000).toFixed(2)} km`);
       
       // Setup lighting based on quality and route type
@@ -806,20 +841,20 @@ function loadRoute() {
       
       // CRITICAL: Call route-specific atmosphere setup FIRST (sky dome, clouds, fog)
       // This must run before any other fog setup so the route's blue fog isn't overwritten
-      if (route.setupAtmosphere) {
-        route.setupAtmosphere(scene, renderer, sun, sunDirection);
-      }
+      if (route.setupAtmosphere) _pt('atmosphere', () => route.setupAtmosphere(scene, renderer, sun, sunDirection));
       
       // Update camera far plane
       camera.far = Math.max(graphicsSettings.getCameraFar(), route.cameraFar || 0);
       camera.updateProjectionMatrix();
       
       // Use procedural terrain (v0.5.11 style - correct relief proportions)
-      const terrain = route.setupTerrain(scene, track, dem, extra);
+      await progress('Building the terrain…', 0.3);
+      const terrain = _pt('terrain', () => route.setupTerrain(scene, track, dem, extra));
       if (terrain.seaMat) seaMat = terrain.seaMat;
       
-      if (route.roadStyle === 'coast') buildCoastRoad(scene, track, 4, terrain);
-      else buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic');
+      await progress('Laying the road…', 0.42);
+      if (route.roadStyle === 'coast') _pt('coast-road', () => buildCoastRoad(scene, track, 4, terrain));
+      else _pt('road', () => buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic'));
       groundAt = terrain.heightAt;
       
       // Create minimap (works with real or procedural terrain)
@@ -835,11 +870,18 @@ function loadRoute() {
       
       // Only add procedural decor if NOT using real terrain
       if (!route.realTerrain) {
-        route.setupDecor(scene, track, terrain);
+        await _pta('decor', () => Promise.resolve(route.setupDecor(scene, track, terrain, progress)));
+        console.log('PHASE load-total', (performance.now() - tLoad).toFixed(0) + 'ms');
       } else {
         console.log('Skipping procedural decor (real terrain active)');
-        // Skip trees/chalets/roadside on real terrain (ortho shows forests already)
       }
+      if (renderer.compileAsync) {
+        await progress('Preparing graphics…', 0.95);
+        const tC = performance.now();
+        try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn('compileAsync', e); }
+        console.log('PHASE compileAsync', (performance.now() - tC).toFixed(0) + 'ms');
+      }
+      closeLoadProgress();
       
       // Load and place village signs
       const villageFile = route.villages || (selectedRoute === 'normandy' ? '/normandy-villages.json' : '/villard-villages.json');
@@ -880,7 +922,7 @@ function loadRoute() {
         drawWorkoutProfileStatic();
       }
     })
-    .catch((e) => { console.error('GPX', e); hud.source.textContent = 'GPX not found'; });
+    .catch((e) => { console.error('GPX', e); closeLoadProgress(); hud.source.textContent = 'GPX not found'; });
 }
 
 // Draw workout profile bar chart (static background)

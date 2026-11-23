@@ -167,6 +167,7 @@ function graniteMaterial(SEA, cliff = false) {
 }
 
 export function addGraniteCoast(scene, track, terrain, opts = {}) {
+  const tRock = performance.now();
   const T = terrain, CM = T.meta.cls, CD = T.assets.cls.data, SEA = T.SEA;
   const shapes = {};
   for (const [kind, nv] of [['chaos', 3], ['tor', 2], ['slab', 2], ['boulder', 3], ['massif', 3], ['cliff', 2]]) {
@@ -187,6 +188,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
   const nearRoad = (x, z) => T.distTo(x, z) < 7;
   // 1) falaises basses + amas massifs le long du rivage (une seule pièce par case de 26 m / 34 m)
   const cliffCell = new Set(), massCell = new Set(), seaish = (k) => k === 1 || k === 2;
+  const tScan1 = performance.now();
   for (let j = 3; j < CM.ny - 3; j++) for (let i = 3; i < CM.nx - 3; i++) {
     if (CD[j * CM.nx + i] !== 3) continue;
     const lat = CM.latN - j * CM.step, lon = CM.lonW + i * CM.step, [x, z] = T.toXZ(lat, lon);
@@ -216,6 +218,8 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
       }
     }
   }
+  console.log('PHASE granite-scan1', (performance.now() - tScan1).toFixed(0) + 'ms');
+  const tScan2 = performance.now();
   for (let j = 1; j < CM.ny - 1; j++) for (let i = 1; i < CM.nx - 1; i++) {
     if (CD[j * CM.nx + i] !== 3) continue;
     const lat = CM.latN - j * CM.step, lon = CM.lonW + i * CM.step, [x, z] = T.toXZ(lat, lon);
@@ -241,6 +245,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
       items.push({ kind: 'boulder', v: Math.floor(rand() * 3), small: s < 1.1, x: jx, z: jz, y: g - s * 0.12, sx: s * 2, sy: s * 2, sz: s * 2, r: rand() * 6.28 });
     }
   }
+  console.log('PHASE granite-scan2', (performance.now() - tScan2).toFixed(0) + 'ms', 'items', items.length);
   // LOD « anneau » (perf Pavilion) : < 60 m héros détaillés (ombres), < 180 m instanciés moyens,
   // au-delà un maillage fusionné par carré de 600 m (gros blocs jusqu'à 3,5 km, petits jusqu'à 1,3 km).
   const U = nearUniforms();
@@ -309,5 +314,6 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     U.c.value.set(px, pz); U.r.value = NEAR_R;     // le fusionné escamote exactement ce que l'anneau affiche
   };
   const counts = items.reduce((a, it) => { const k = it.small ? 'pebble' : it.kind; a[k] = (a[k] || 0) + 1; return a; }, {});
+  console.log('PHASE granite-total', (performance.now() - tRock).toFixed(0) + 'ms', 'items', items.length);
   return { all: items, items: items.length, counts, chunks: chunks.size, meshes: calls, update, trisHero: shapes.chaos[0].hero.index.count / 3, trisNear: shapes.chaos[0].near.index.count / 3, trisFar: shapes.chaos[0].far.index.count / 3 };
 }

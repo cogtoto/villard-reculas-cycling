@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { makeRoofGeometry } from './decor.js';
 import { bakeMerged, withNearCollapse, nearUniforms } from './lod-ring.js';
+import { nearTrackCells } from './coast.js';
 
 let seed = 99;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -222,6 +223,7 @@ function mergeSimple(list) {
 }
 
 export function addCoastTown(scene, track, terrain, maxDist = 220) {
+  const tTown = performance.now();
   const T = terrain, SEA = T.SEA, F = T.assets.features || { lines: [], spires: [], lighthouses: [] };
   const CM = T.meta.cls, CD = T.assets.cls.data;
   const res = { calls: 0 };
@@ -426,6 +428,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
 
   // ---- digue-promenade La Baule / Pornichet : bord terre / sable en ville
   const sw = [], swCell = new Set(), huts = [], hutCell = new Set();
+  const tSeawall = performance.now();
   for (let j = 2; j < CM.ny - 2; j++) for (let i = 2; i < CM.nx - 2; i++) {
     const k = CD[j * CM.nx + i]; if (k !== 0 && k !== 7) continue;
     const lon = CM.lonW + i * CM.step; if (lon < -2.455) continue;
@@ -457,6 +460,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   res.calls += chunked(scene, body, wallMat, huts, (im, i, h) => { q.setFromAxisAngle(up, h.ang); im.setMatrixAt(i, m.compose(V(h.x, h.y, h.z), q, V(2.0, 2.1, 1.8))); im.setColorAt(i, h.col); }, { styleOf: () => [ST.HUT, 0, 0, 0] });
   const hutRoof = new THREE.ConeGeometry(0.75, 1, 4); hutRoof.rotateY(Math.PI / 4); hutRoof.translate(0, 0.5, 0);
   res.calls += chunked(scene, hutRoof, plain, huts, (im, i, h) => { q.setFromAxisAngle(up, h.ang); im.setMatrixAt(i, m.compose(V(h.x, h.y + 2.1, h.z), q, V(2.0, 0.8, 1.8))); im.setColorAt(i, new THREE.Color(0xf4f2ec)); }, { cast: false });
+  console.log('PHASE town-seawall', (performance.now() - tSeawall).toFixed(0) + 'ms', 'walls', sw.length, 'huts', huts.length);
   res.seawall = sw.length; res.huts = huts.length;
 
   // ---- bateaux : bassins abrités près des quais IGN (port du Croisic, port de Pornichet)
@@ -480,12 +484,16 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   // ---- marais salants de Batz / Guérande : œillets (bassins d'eau salée), talus d'argile, mulons de sel
   const pans = [], mulons = [], panSet = new Set(), PW = 9, PL = 15, PA = 0.42;   // trame orientée comme les salines
   const ca0 = Math.cos(PA), sa0 = Math.sin(PA);
+  const tSalt = performance.now();
+  const nearSalt = nearTrackCells(track, 700);
   for (let j = 1; j < CM.ny - 1; j++) for (let i = 1; i < CM.nx - 1; i++) {
     if (CD[j * CM.nx + i] !== 4) continue;
     const [x, z] = T.toXZ(CM.latN - j * CM.step, CM.lonW + i * CM.step);
-    if (T.distNear(x, z, 700) > 650) continue;
+    if (!nearSalt.has(x, z)) continue;
     const u = Math.floor((x * ca0 + z * sa0) / (PW + 1.4)), v = Math.floor((-x * sa0 + z * ca0) / (PL + 1.6)), k = `${u},${v}`;
-    if (panSet.has(k)) continue; panSet.add(k);
+    if (panSet.has(k)) continue;
+    if (T.distNear(x, z, 700) > 650) continue;
+    panSet.add(k);
     const cu = (u + 0.5) * (PW + 1.4), cv = (v + 0.5) * (PL + 1.6), px = cu * ca0 - cv * sa0, pz = cu * sa0 + cv * ca0;
     const ok = [[0, 0], [PW / 2, PL / 2], [-PW / 2, PL / 2], [PW / 2, -PL / 2], [-PW / 2, -PL / 2]].every(([a, b]) => { const qx = px + a * ca0 - b * sa0, qz = pz + a * sa0 + b * ca0; return T.classAt(qx, qz) === 4 && T.distTo(qx, qz) > 7; });
     if (!ok) continue;
@@ -499,6 +507,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   res.calls += chunked(scene, panGeo, panMat, pans, (im, i, p) => { q.setFromAxisAngle(up, -PA); im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q, V(PW, 1, PL))); im.setColorAt(i, p.col); }, { cast: false });
   const mulGeo = new THREE.ConeGeometry(1.1, 1.0, 9); mulGeo.translate(0, 0.5, 0);
   res.calls += chunked(scene, mulGeo, plain, mulons, (im, i, p) => { im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q.identity(), V(p.s, p.s * 0.9, p.s))); im.setColorAt(i, new THREE.Color(0xf3f1ea)); }, { cast: true });
+  console.log('PHASE town-salt', (performance.now() - tSalt).toFixed(0) + 'ms', 'pans', pans.length, 'mulons', mulons.length);
   res.saltPans = pans.length; res.mulons = mulons.length;
 
   // ---- Mont-Esprit (Le Croisic) : butte boisée de pins + table d'orientation
@@ -526,5 +535,6 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   const occ = new Set(), G = 6;
   for (const b of list) { const r = Math.ceil(Math.max(b.w, b.l) / 2 / G) + 1; const cx = Math.floor(b.x / G), cz = Math.floor(b.z / G); for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) occ.add(`${cx + i},${cz + j}`); }
   T._onBuilding = (x, z) => occ.has(`${Math.floor(x / G)},${Math.floor(z / G)}`);
+  console.log('PHASE town-total', (performance.now() - tTown).toFixed(0) + 'ms');
   return res;
 }
