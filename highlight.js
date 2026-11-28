@@ -194,30 +194,42 @@ function frameAt(d, track) {
   return { pos: s.pos, dir: { x: dx, z: dz }, nrm: { x: -dz, z: dx }, grade: s.gradePct };
 }
 
-// Cameras stay close to the road so the rider is clearly visible and we don't
-// fly through seafront buildings. Angles vary by moment.
+// Four visibly different cameras. Positions stay near the road corridor in
+// town (modest lateral offset, or rise above rooftops before pulling back).
+// `clear` is the minimum height above terrain; `avoid` is 'raise' or 'pull'
+// when a building sits between the camera and the rider.
 function camFor(kind, f, u, side) {
   const p = f.pos, dir = f.dir, n = f.nrm;
-  const put = (back, lat, up, lookFwd, lookLat, lookY, clear) => ([
+  const put = (back, lat, up, lookFwd, lookLat, lookY, clear, avoid = 'raise') => ([
     p.x - dir.x * back + n.x * lat, p.y + up, p.z - dir.z * back + n.z * lat,
     p.x + dir.x * lookFwd + n.x * lookLat, p.y + lookY, p.z + dir.z * lookFwd + n.z * lookLat,
-    clear,
+    clear, avoid,
   ]);
   switch (kind) {
-    case 'scenic': // gentle aerial, land side, looking past the rider to the sea
-      return put(lerp(15, 12, ease(u)), -side * 8, lerp(8.0, 6.6, ease(u)), 10, side * 16, 0.6, 5);
-    case 'power': case 'mid': // low chase
-      return put(lerp(9, 7, ease(u)), 1.8, lerp(2.1, 1.7, u), 6, 0, 1.05, 1.4);
-    case 'climb': case 'summit': { // front three-quarter, rider coming toward us
-      const ahead = lerp(12, 9, ease(u));
-      return put(-ahead, 2.4, lerp(1.8, 2.1, u), 1, 0, 1.05, 1.5);
+    case 'scenic': { // wide high side / aerial, land side, looking over the sea
+      const e = ease(u);
+      return put(lerp(7.0, 5.5, e), -side * lerp(14.5, 16.5, e), lerp(10.8, 9.6, e),
+        6, side * lerp(18, 21, e), 0.35, 6, 'raise');
     }
-    case 'speed': // low side tracking
-      return put(2.2, -side * 6.4, 1.7, 3, 0, 0.95, 1.4);
-    case 'finish': // soft chase, slight rise, stays in the road corridor
-      return put(lerp(10, 12, ease(u)), side * 3.2, lerp(2.6, 4.0, ease(u)), 5, 0, 1.0, 1.8);
-    default: // start and anything else: chase
-      return put(8.5, 2.0, 2.0, 5, 0, 1.05, 1.4);
+    case 'power': case 'mid': { // slow orbit / arc, front three-quarter
+      const ang = lerp(36, 75, ease(u)) * Math.PI / 180;
+      const R = 6.4;
+      return put(-R * Math.cos(ang), side * R * Math.sin(ang), lerp(2.25, 2.45, u),
+        0.8, 0, 1.08, 1.5, 'pull');
+    }
+    case 'climb': case 'summit': case 'speed': // low side track, near road level, slope ahead
+      // A little further and higher than a wheel-level shot so the helmet
+      // and front wheel stay in frame, while still reading as a low side.
+      return put(lerp(4.4, 4.0, u), -side * lerp(5.0, 5.2, u), lerp(1.58, 1.72, u),
+        6.2, 0, 1.28, 1.2, 'pull');
+    case 'finish': { // rising crane: start behind the rider, pull up and back
+      const ub = ease(u);
+      const uh = 1 - (1 - u) * (1 - u); // height leads so we clear rooftops first
+      return put(lerp(8.0, 17.5, ub), side * lerp(1.8, 3.4, ub), lerp(2.6, 13.2, uh),
+        lerp(4.0, 2.2, ub), 0, 1.05, lerp(1.8, 5.0, uh), 'raise');
+    }
+    default: // start and anything else: simple chase
+      return put(8.5, 2.0, 2.0, 5, 0, 1.05, 1.4, 'pull');
   }
 }
 
@@ -255,8 +267,73 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
   };
 
   const tmpLook = new THREE.Vector3();
-  const place = (cx, cy, cz, lx, ly, lz, minClear = 2.5) => {
+  const tmpFrom = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  const ray = new THREE.Raycaster();
+  const isRiderPart = (obj) => {
+    for (let o = obj; o; o = o.parent) {
+      if (o === rider || o === riderModel || o === riderModel?.group) return true;
+    }
+    return false;
+  };
+  const ignoreHit = (obj) => {
+    if (!obj || isRiderPart(obj)) return true;
+    if (obj.isSprite || obj.isPoints || obj.isLine || obj.isSkinnedMesh) return true;
+    if (obj === window._skyDome) return true;
+    if (window._skyClouds && window._skyClouds.includes?.(obj)) return true;
+    const n = obj.name || '';
+    if (/sky|cloud|sea|water|foam/i.test(n)) return true;
+    return false;
+  };
+  // Pre-collect solid meshes so we never recurse into objects with a missing
+  // matrixWorld (some props in the scene graph throw inside Raycaster).
+  const occluders = [];
+  scene.traverse((o) => {
+    if (o.isMesh && o.geometry && o.matrixWorld && !ignoreHit(o)) occluders.push(o);
+  });
+  const hitsToward = (fx, fy, fz, cx, cy, cz, slack = 0.55) => {
+    tmpDir.set(cx - fx, cy - fy, cz - fz);
+    const dist = tmpDir.length();
+    if (dist < 1) return [];
+    tmpDir.multiplyScalar(1 / dist);
+    tmpFrom.set(fx, fy, fz);
+    ray.set(tmpFrom, tmpDir);
+    ray.near = 0.7;
+    ray.far = Math.max(0.8, dist - slack);
+    try {
+      return ray.intersectObjects(occluders, false).filter((h) => h.distance > 0.7);
+    } catch {
+      return [];
+    }
+  };
+  // If something stands between the rider and the camera, either raise above
+  // it or pull in along the same line so we don't fly through a house.
+  const deocclude = (cx, cy, cz, lx, ly, lz, avoid) => {
+    const fx = rider.position.x, fy = rider.position.y + 1.05, fz = rider.position.z;
+    const hits = hitsToward(fx, fy, fz, cx, cy, cz);
+    if (!hits.length) return [cx, cy, cz];
+    if (avoid !== 'pull') {
+      for (const extra of [1.5, 3, 5, 8, 11]) {
+        if (!hitsToward(fx, fy, fz, cx, cy + extra, cz).length) return [cx, cy + extra, cz];
+      }
+    }
+    const h = hits[0];
+    tmpDir.set(cx - fx, cy - fy, cz - fz);
+    const dist = tmpDir.length() || 1;
+    tmpDir.multiplyScalar(1 / dist);
+    const d = Math.max(3.2, Math.min(dist, h.distance - 0.7));
+    let nx = fx + tmpDir.x * d, ny = fy + tmpDir.y * d, nz = fz + tmpDir.z * d;
+    if (avoid === 'pull' && hitsToward(fx, fy, fz, nx, ny, nz).length) {
+      for (const extra of [1.2, 2.5, 4]) {
+        if (!hitsToward(fx, fy, fz, nx, ny + extra, nz).length) return [nx, ny + extra, nz];
+      }
+    }
+    return [nx, ny, nz];
+  };
+  const place = (cx, cy, cz, lx, ly, lz, minClear = 2.5, avoid = 'raise') => {
     if (groundAt) cy = Math.max(cy, groundAt(cx, cz) + minClear);
+    [cx, cy, cz] = deocclude(cx, cy, cz, lx, ly, lz, avoid);
+    if (groundAt) cy = Math.max(cy, groundAt(cx, cz) + Math.min(minClear, 1.15));
     camera.position.set(cx, cy, cz); tmpLook.set(lx, ly, lz); camera.lookAt(tmpLook);
   };
   const roadYAt = (pos, dir) => {
@@ -325,7 +402,9 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
       rider.rotation.y = Math.atan2(s.dir.x, s.dir.z);
       riderModel.update(1 / fps, st.cad || 80, st.v || 8);
       if (sun && sunDirection) { sun.position.set(s.pos.x + sunDirection.x * 100, s.pos.y + sunDirection.y * 100, s.pos.z + sunDirection.z * 100); sun.target.position.set(s.pos.x, s.pos.y, s.pos.z); }
-      const c = st.cam; place(c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+      const c = st.cam; place(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7] || 'raise');
+      const wantFov = st.kind === 'scenic' ? 60 : 55;
+      if (camera.fov !== wantFov) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
       if (window._skyDome) window._skyDome.position.copy(camera.position);
       if (window._skyClouds) for (const cl of window._skyClouds) if (cl.userData.offset) cl.position.set(camera.position.x + cl.userData.offset.x, camera.position.y + cl.userData.offset.y, camera.position.z + cl.userData.offset.z);
       if (ctx.seaMat) ctx.seaMat.uniforms.uTime.value = baseSea + t;
