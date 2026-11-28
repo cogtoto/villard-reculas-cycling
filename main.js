@@ -16,6 +16,7 @@ import { addChalkMarks } from './chalk-marks.js';
 import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE_COLORS } from './alpine.js';
 import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNormandyCows, addNormandyHouses, NORMANDY_ZONE_COLORS } from './normandy.js';
 import { addNormandyChurches } from './normandy-churches.js';
+import { addNormandyWorld } from './normandy-world.js';
 import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
@@ -65,13 +66,18 @@ const ROUTES = {
     dem: { meta: '/dem-normandy.json', bin: '/dem-normandy.bin' },
     setupTerrain: (scene, track, dem) => buildNormandyTerrain(scene, track, dem),
     setupAtmosphere: (scene, renderer, sun, sunDir) => normandyAtmosphere(scene, renderer, sun, sunDir),
-    setupDecor: (scene, track, terrain) => {
-      const h = addNormandyHouses(scene, track, terrain);
-      console.log('Half-timbered houses:', h.village, 'village ·', h.hamlets, 'hamlets');
+    roadStyle: 'toon',
+    setupDecor: async (scene, track, terrain, progress) => {
+      // Toon world: villages from the real village list, farms, props (baked per tile)
+      let villages = [];
+      try { villages = await (await fetch('/normandy-villages.json')).json(); } catch (e) { console.warn('villages', e); }
+      if (progress) await progress('Villages and farms…', 0.6);
+      const w = addNormandyWorld(scene, track, terrain, villages);
+      console.log('Toon world:', JSON.stringify(w.stats));
+      if (progress) await progress('Trees and hedges…', 0.8);
       console.log('Vegetation:', addNormandyVegetation(scene, track, terrain), 'instances');
-      console.log('Churches:', addNormandyChurches(scene, track, terrain));
-      // Cows disabled (v0.5.7 rendering issue)
-      // console.log('Cows:', addNormandyCows(scene, track, terrain));
+      console.log('Churches:', addNormandyChurches(scene, track, terrain, w.churchSites));
+      // Cows: now low-poly toon Normandes baked in the world tiles (normandy-world.js)
     },
     zoneColors: NORMANDY_ZONE_COLORS
   },
