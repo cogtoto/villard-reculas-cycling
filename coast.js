@@ -314,8 +314,8 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
     fog: true, transparent: true, depthWrite: false,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uSun: { value: new THREE.Vector3(-0.45, 0.42, 0.78) },
-      uDeep: { value: new THREE.Color(0x07406e) }, uMid: { value: new THREE.Color(0x0f74a0) }, uShallow: { value: new THREE.Color(0x2fc4bd) },
-      uSky: { value: new THREE.Color(0xa9d4f5) }, uField: { value: null }, uRect: { value: rect },
+      uDeep: { value: new THREE.Color(0x0b58b0) }, uMid: { value: new THREE.Color(0x1a92dc) }, uShallow: { value: new THREE.Color(0x4ac8ee) },
+      uSky: { value: new THREE.Color(0x7ec4f0) }, uField: { value: null }, uRect: { value: rect },
     }]),
     vertexShader: `
       uniform float uTime; uniform sampler2D uField; uniform vec4 uRect;
@@ -340,6 +340,11 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
       float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+      float toonSoft(float t, float bands, float edge){
+        float x = clamp(t, 0.0, 1.0) * (bands - 1.0);
+        float i = floor(x); float f = fract(x);
+        return (i + smoothstep(0.5 - edge, 0.5 + edge, f)) / max(bands - 1.0, 1.0);
+      }
       void main(){
         float d = fieldD(vW.xz);
         vec2 q = vW.xz;
@@ -349,33 +354,40 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
           -0.06*cos(q.y*0.17-q.x*0.09-uTime*1.7) - 0.04*cos(q.y*0.47+uTime*2.5) - 0.03*cos(q.y*1.21-q.x*0.83-uTime*3.3)));
         vec3 toCam = cameraPosition - vW; float dist = length(toCam); vec3 v = toCam / dist;
         vec3 L = normalize(uSun);
-        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        float shallow = 1.0 - smoothstep(0.0, 90.0, d);
-        float mid = 1.0 - smoothstep(40.0, 700.0, d);
-        vec3 water = mix(uDeep, uMid, mid);
-        water = mix(water, uShallow, shallow * 0.85);
-        vec3 col = mix(water, uSky, fres * 0.55);
+        // soft toon steps (moderately cartoon: 4 depth bands, 3 fresnel bands, soft edges)
+        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
+        float shallow = 1.0 - smoothstep(0.0, 70.0, d);
+        float depthT = toonSoft(1.0 - smoothstep(6.0, 650.0, d), 4.0, 0.16);
+        vec3 c0 = uDeep, c1 = mix(uDeep, uMid, 0.55), c2 = uMid, c3 = uShallow;
+        vec3 water = mix(c0, c1, clamp(depthT * 3.0, 0.0, 1.0));
+        water = mix(water, c2, clamp(depthT * 3.0 - 1.0, 0.0, 1.0));
+        water = mix(water, c3, clamp(depthT * 3.0 - 2.0, 0.0, 1.0));
+        float fresT = toonSoft(fres, 3.0, 0.20);
+        vec3 col = mix(water, uSky, fresT * 0.34);
         vec3 r = reflect(-L, n);
         float rv = max(dot(r, v), 0.0);
-        col += vec3(1.0, 0.95, 0.82) * (pow(rv, 300.0) * 2.5 + pow(rv, 60.0) * 0.55 + pow(rv, 8.0) * 0.08);
-        // paillettes : micro-facettes qui scintillent (cellule ~0.6 m, renouvelées ~8 fois/s)
-        // taille de cellule croissante avec la distance pour rester visible (pas d'aliasing sub-pixel)
-        float cs = 1.4 / (1.0 + dist * 0.012);
+        // crisp stylized sun glint (hard core + small halo), no broad wash
+        float glint = smoothstep(0.32, 0.68, pow(rv, 180.0));
+        float halo = smoothstep(0.18, 0.55, pow(rv, 36.0)) * 0.28;
+        col += vec3(1.0, 0.97, 0.88) * (glint * 1.05 + halo);
+        // paillettes : micro-facettes plus franches (cellule ~0.6 m, renouvelées ~8 fois/s)
+        float cs = 1.25 / (1.0 + dist * 0.011);
         vec2 cell = floor(q * cs);
         float hsh = h21(cell + floor(uTime * 7.0 + h21(cell) * 8.0));
-        vec2 fc = fract(q * cs) - 0.5; float dotm = 1.0 - smoothstep(0.08, 0.32, length(fc));
-        vec3 nf = normalize(n + vec3(hsh - 0.5, 0.0, h21(cell.yx + hsh) - 0.5) * 0.5);
-        float g = pow(max(dot(reflect(-L, nf), v), 0.0), 350.0) * step(0.5, hsh) * dotm;
-        col += vec3(1.0, 0.98, 0.9) * g * 10.0;
-        // écume : liseré sur le rivage + rouleaux
+        vec2 fc = fract(q * cs) - 0.5; float dotm = 1.0 - smoothstep(0.05, 0.26, length(fc));
+        vec3 nf = normalize(n + vec3(hsh - 0.5, 0.0, h21(cell.yx + hsh) - 0.5) * 0.55);
+        float spark = pow(max(dot(reflect(-L, nf), v), 0.0), 140.0);
+        float g = smoothstep(0.30, 0.72, spark) * step(0.52, hsh) * dotm;
+        col += vec3(1.0, 0.99, 0.94) * g * 1.55;
+        // écume : liseré blanc net sur le rivage + rouleaux plus dessinés
         float nz = vn(q * 0.08 + uTime * 0.15) * 0.6 + vn(q * 0.3 - uTime * 0.3) * 0.4;
-        float edge = 1.0 - smoothstep(0.0, 4.0 + nz * 5.0, d);
-        float rolls = smoothstep(0.78, 0.96, sin(d * 0.25 - uTime * 1.4 + nz * 3.0)) * (1.0 - smoothstep(4.0, 45.0, d));
-        float foam = clamp(edge + rolls * (0.35 + 0.65 * nz), 0.0, 1.0) * smoothstep(0.25, 0.6, nz + edge);
-        col = mix(col, vec3(0.97, 0.98, 1.0), foam * 0.85);
-        float alpha = mix(0.97, 0.45, shallow * shallow);
+        float edge = 1.0 - smoothstep(0.0, 2.3 + nz * 3.2, d);
+        float rolls = smoothstep(0.86, 0.94, sin(d * 0.34 - uTime * 1.4 + nz * 3.0)) * (1.0 - smoothstep(3.0, 32.0, d));
+        float foam = smoothstep(0.30, 0.62, clamp(edge * 1.15 + rolls * (0.5 + 0.5 * nz), 0.0, 1.0));
+        col = mix(col, vec3(1.0, 1.0, 1.0), foam * 0.95);
+        float alpha = mix(0.98, 0.58, shallow * shallow);
         alpha = max(alpha, foam); alpha = max(alpha, min(1.0, g));
-        alpha = mix(alpha, 1.0, fres * 0.5);
+        alpha = mix(alpha, 1.0, fresT * 0.45);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

@@ -697,7 +697,7 @@ function tick() {
     }
   }
   
-  if (seaMat) seaMat.uniforms.uTime.value = clock.elapsedTime;
+  if (seaMat) seaMat.uniforms.uTime.value = (typeof window._seaTimeFreeze === 'number') ? window._seaTimeFreeze : clock.elapsedTime; // debug hook for comparable screenshots
   if (window._coastUpdaters && (frameNo = (frameNo + 1) % 8) === 0) for (const f of window._coastUpdaters) f(camera);
   
   // Check HR staleness: show "--" after 5s, hide after 30s
