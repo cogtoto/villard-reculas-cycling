@@ -1,7 +1,8 @@
 // Décor Normandie ULTRA-RÉALISTE — Three.js avec PBR, textures procédurales, atmosphère
 import * as THREE from 'three';
 import { makeRoofGeometry } from './decor.js';
-import { addCloudsToSky } from './clouds.js';
+import { PAL, toonMat, toonInstanceMat, toonSkyMaterial, addToonClouds, makeOutline, setSmoothOutlineDir, setCentroidOutlineDir } from './normandy-toon.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 function hash(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
 function vnoise(x, y) {
@@ -125,23 +126,32 @@ export function buildNormandyTerrain(scene, track, dem) {
   const slopeAt = (x, z) => { const e = 20; return Math.hypot(heightAt(x + e, z) - heightAt(x - e, z), heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e); };
 
   const parcelSize = 180;
+  // Bocage parcels: grid warped by low-frequency noise so fields are irregular
+  const warp = (x, z) => [x + (vnoise(x * 0.0045 + 7.1, z * 0.0045) - 0.5) * 90, z + (vnoise(x * 0.0045, z * 0.0045 + 3.3) - 0.5) * 90];
   const hedgeAt = (x, z) => {
-    const px = ((x % parcelSize) + parcelSize) % parcelSize;
-    const pz = ((z % parcelSize) + parcelSize) % parcelSize;
+    const [wx, wz] = warp(x, z);
+    const px = ((wx % parcelSize) + parcelSize) % parcelSize;
+    const pz = ((wz % parcelSize) + parcelSize) % parcelSize;
     return (px < 6 || px > parcelSize - 6 || pz < 6 || pz > parcelSize - 6);
   };
+  const parcelId = (x, z) => { const [wx, wz] = warp(x, z); return [Math.floor(wx / parcelSize), Math.floor(wz / parcelSize)]; };
   const orchardMask = (x, z) => {
-    const cellX = Math.floor(x / parcelSize), cellZ = Math.floor(z / parcelSize);
+    const [cellX, cellZ] = parcelId(x, z);
     return hash(cellX, cellZ) < 0.12;
   };
 
+  // crop of a field parcel (meadow/pasture only): 'wheat' (harvested, bales), 'flax' (= ploughed brown furrows), 'maize', or 'grass'
+  const fieldKind = (x, z) => {
+    const [pcx, pcz] = parcelId(x, z), ph = hash(pcx * 1.7 + 3, pcz * 2.3 + 1);
+    return ph < 0.09 ? 'wheat' : ph < 0.11 ? 'flax' : ph < 0.15 ? 'maize' : 'grass';
+  };
   const start = pts[0];
   const classify = (x, z) => {
     if (Math.hypot(x - start.x, z - start.z) < 180 + vnoise(x * 0.01, z * 0.01) * 60) return 'village';
     if (distTo(x, z) < 8) return 'roadside';
     if (hedgeAt(x, z) && distTo(x, z) > 12) return 'hedgerow';
     if (orchardMask(x, z)) return 'orchard';
-    const pn = hash(Math.floor(x / parcelSize), Math.floor(z / parcelSize));
+    const [pcx, pcz] = parcelId(x, z), pn = hash(pcx, pcz);
     if (pn < 0.05) return 'colza';
     if (pn < 0.35) return 'pasture';
     return 'meadow';
@@ -153,47 +163,35 @@ export function buildNormandyTerrain(scene, track, dem) {
   const cv = document.createElement('canvas'); cv.width = FX; cv.height = FZ;
   const g2 = cv.getContext('2d'), img = g2.createImageData(FX, FZ), D = img.data;
   
+  // Toon patchwork (Messenger-like flat pastel colours, one tone per field + mowing stripes)
   const C = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+  const FIELD = [0x8fcf5c, 0x9fd866, 0x7cc455, 0x6db850, 0xa9d96e, 0x86c95a].map(C);
   const COL = {
-    meadow: [30, 185, 25],      // ULTRA saturated green
-    pasture: [25, 165, 20],     // ULTRA saturated dark green
-    hedgerow: [20, 100, 18],    // Deep green hedge
-    orchard: [35, 175, 30],     // ULTRA green orchard
-    colza: [220, 210, 80],      // Yellow colza (rare)
-    village: [180, 160, 120],   // Beige village
-    roadside: [30, 190, 25]     // ULTRA bright green verge
+    hedgerow: C(0x3f8a44), orchard: C(0x96d06c), colza: C(0xf2d64a), wheat: C(0xe8cf7e), flax: C(0xc89a66), maize: C(0x5f9e45),
+    village: C(0xa8d475), roadside: C(0x8fcf5c)
   };
-  
-  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  
   for (let j = 0; j < FZ; j++) {
     for (let i = 0; i < FX; i++) {
       const x = x0 + (i + 0.5) * PX, z = z0 + (j + 0.5) * PX;
       const k = classify(x, z);
-      const r = hash(i, j);
-      
-      // Multi-octave noise for grass texture
-      const n1 = fbm(x * 0.002, z * 0.002, 4);
-      const n2 = fbm(x * 0.01, z * 0.01, 3);
-      const grassDetail = n1 * 0.7 + n2 * 0.3;
-      
-      let col = COL[k] || COL.meadow;
-      
-      // Add variation based on zone type
-      if (k === 'meadow' || k === 'pasture' || k === 'roadside') {
-        const var1 = mix(COL.meadow, COL.pasture, r * 0.3 + grassDetail * 0.2);
-        const var2 = [col[0], col[1], col[2]];
-        col = mix(var2, var1, grassDetail * 0.4);
-      } else if (k === 'hedgerow') {
-        col = mix(COL.hedgerow, [75, 115, 70], r * 0.5);
-      } else if (k === 'colza') {
-        col = mix(COL.colza, [200, 195, 70], r * 0.4 + grassDetail * 0.3);
-      } else if (k === 'orchard') {
-        col = mix(COL.orchard, COL.meadow, r * 0.3);
+      let col;
+      if (k === 'hedgerow') col = COL.hedgerow;
+      else if (k === 'colza') col = COL.colza;
+      else if (k === 'orchard') col = COL.orchard;
+      else if (k === 'village') col = COL.village;
+      else if (k === 'roadside') col = COL.roadside;
+      else {
+        const [pcx, pcz] = parcelId(x, z), ph = hash(pcx * 1.7 + 3, pcz * 2.3 + 1);
+        const fk = fieldKind(x, z);
+        col = fk === 'wheat' ? COL.wheat : fk === 'flax' ? COL.flax : fk === 'maize' ? COL.maize : FIELD[Math.floor(hash(pcx + 11, pcz - 5) * FIELD.length) % FIELD.length];
+        // mowing stripes, direction per field
+        const ang = hash(pcx - 2, pcz + 9) * Math.PI, sx = Math.cos(ang) * x + Math.sin(ang) * z;
+        if (fk === 'flax' && Math.floor(sx / 8) % 2 === 0) col = [col[0] * 0.86, col[1] * 0.84, col[2] * 0.8]; // ploughed furrows
+        else if (fk === 'maize' && Math.floor(sx / 9) % 2 === 0) col = [col[0] * 0.82, col[1] * 0.86, col[2] * 0.8];
+        else if ((ph > 0.55 || fk === 'wheat') && Math.floor(sx / 22) % 2 === 0) col = [col[0] * 0.94, col[1] * 0.96, col[2] * 0.92];
       }
-      
-      // Lighting variation (subtle AO-like effect)
-      const v = 0.90 + r * 0.15 + grassDetail * 0.08;
+      // very soft large-scale variation only (no per-pixel noise: flat toon colour)
+      const v = 0.97 + (vnoise(x * 0.003, z * 0.003) - 0.5) * 0.06;
       const o = (j * FX + i) * 4;
       D[o] = Math.min(255, col[0] * v);
       D[o + 1] = Math.min(255, col[1] * v);
@@ -201,349 +199,191 @@ export function buildNormandyTerrain(scene, track, dem) {
       D[o + 3] = 255;
     }
   }
-  
   g2.putImageData(img, 0, 0);
-  
-  // Vivid green for sunny Normandy grass
-  const land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    color: 0x5ec04a, // Bright vivid green
-    roughness: 0.9,
-    metalness: 0
-  }));
+  const fieldTex = new THREE.CanvasTexture(cv);
+  fieldTex.colorSpace = THREE.SRGBColorSpace; fieldTex.anisotropy = 4;
+  const land = new THREE.Mesh(geo, toonMat({ map: fieldTex }));
   land.position.set(c.x, 0, c.z);
   land.receiveShadow = true;
   scene.add(land);
 
   const isLand = (x, z) => slopeAt(x, z) < 0.35 && classify(x, z) !== 'hedgerow';
-  return { land, isLand, classify, distTo, heightAt, slopeAt, orchardMask, hedgeAt, houses: [], center: c, span: Math.max(size.x, size.z) };
+  return { land, isLand, classify, fieldKind, distTo, heightAt, slopeAt, orchardMask, hedgeAt, houses: [], center: c, span: Math.max(size.x, size.z) };
 }
 
-// Zwift-style Normandy: beautiful deep blue sky, very sunny with shadows
+// Toon Normandy (Messenger-inspired): vivid blue sky, cream horizon, cel sun, warm light
 export function normandyAtmosphere(scene, renderer, sun, sunDir) {
-  // Deep blue sky with light horizon (Zwift reference) - brighter for visibility
-  const horizonBlue = new THREE.Color(0xe0f0ff);
-  const deepBlue = new THREE.Color(0x3388ee);
-  
-  scene.background = deepBlue; // Deep blue background fallback
-  scene.fog = new THREE.Fog(horizonBlue, 1200, 2800); // Light fog matched to sky
+  scene.background = new THREE.Color(PAL.skyTop);
+  // installHeightFog(): near/far are fog-band HEIGHTS (m). Ground is ~150-190 m, so a
+  // thin band keeps a light pastel haze at distance instead of a white-out.
+  scene.fog = new THREE.Fog(PAL.fog, 110, 245);
   scene.traverse((o) => { if (o.material && o.material.uniforms && o.material.uniforms.sunPosition) o.visible = false; });
-  
-  // Warm low sun creating beautiful shadows (Zwift-style)
-  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 30), THREE.MathUtils.degToRad(145));
-  sun.color.set(0xfff6e8); // Warm sunny light
-  sun.intensity = 2.4; // Bright with strong shadows
-  renderer.toneMappingExposure = 1.1; // Vivid colors
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  
-  // Add visible sun sphere
-  const sunSphereGeo = new THREE.SphereGeometry(90, 32, 32);
-  const sunSphereMat = new THREE.MeshBasicMaterial({
-    color: 0xfffef0,
-    fog: false
-  });
-  const sunSphere = new THREE.Mesh(sunSphereGeo, sunSphereMat);
-  const sunDist = 3000;
-  sunSphere.position.set(
-    sunDir.x * sunDist,
-    sunDir.y * sunDist,
-    sunDir.z * sunDist
-  );
-  scene.add(sunSphere);
-  
-  // Deep blue sky dome (Zwift-style) - renders FIRST behind everything
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    depthTest: true,
-    fog: false,
-    toneMapped: false,
-    uniforms: {
-      uHorizon: { value: horizonBlue },
-      uMid: { value: new THREE.Color(0x5599dd) },
-      uTop: { value: deepBlue },
-      uSun: { value: sunDir }
-    },
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position = p.xyww; // Force to far plane
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uHorizon, uMid, uTop, uSun;
-      varying vec3 vDir;
-      
-      void main() {
-        float h = clamp(vDir.y, 0.0, 1.0);
-        
-        vec3 c;
-        if (h < 0.22) {
-          c = mix(uHorizon, uMid, h / 0.22);
-        } else {
-          c = mix(uMid, uTop, (h - 0.22) / 0.78);
-        }
-        
-        float sunDot = max(dot(normalize(vDir), normalize(uSun)), 0.0);
-        float sunGlow = pow(sunDot, 16.0) * 0.22 + pow(sunDot, 4.0) * 0.10;
-        c += vec3(1.0, 0.97, 0.88) * sunGlow;
-        
-        gl_FragColor = vec4(c, 1.0);
-      }
-    `,
-  });
-  // Small dome that follows camera
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), skyMat);
+
+  // Warm sun, high-ish and to the side (long readable shadows, lit facades from the road)
+  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 34), THREE.MathUtils.degToRad(145));
+  sun.color.set(0xfff1d6);
+  sun.intensity = 2.5;
+  // Neutral tone mapping keeps the pastel palette saturated (ACES greys it out)
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  // Fill: cool sky / warm ground hemisphere -> bluish cel shadows
+  scene.traverse((o) => { if (o.isHemisphereLight) { o.color.set(0xb8d8ff); o.groundColor.set(0xc8c08a); o.intensity = 1.25; } });
+
+  // Sky dome with the sun drawn as a hard cel disc (the old 3 km sun sphere sat outside camera.far)
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), toonSkyMaterial(sunDir));
   dome.frustumCulled = false;
-  dome.renderOrder = -1000; // Render first, behind everything
+  dome.renderOrder = -1000;
   scene.add(dome);
-  
   window._skyDome = dome;
-  
-  // Add white clouds
-  const clouds = addCloudsToSky(scene, new THREE.Vector3(0, 0, 0), 450000, 8);
-  
-  // Balanced ambient light for good visibility
-  const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+
+  const clouds = addToonClouds(scene, 8);
+  const ambient = new THREE.AmbientLight(0xfff4e0, 0.35);
   scene.add(ambient);
-  
   return { dome, clouds, fog: scene.fog };
 }
 
-// Arbres réalistes avec plusieurs sphères pour forme naturelle
-function createRealisticOak() {
-  const trunk = new THREE.CylinderGeometry(0.22, 0.32, 4.8, 8);
-  trunk.translate(0, 2.4, 0);
-  
-  // Crown: 5 overlapping spheres for very natural oak shape
-  const spheres = [
-    { r: 2.6, x: 0, y: 5.8, z: 0 },
-    { r: 2.0, x: -0.9, y: 5.2, z: 0.7 },
-    { r: 1.8, x: 0.8, y: 5.4, z: -0.6 },
-    { r: 1.6, x: -0.4, y: 6.2, z: -0.5 },
-    { r: 1.5, x: 0.6, y: 5.0, z: 0.8 }
-  ];
-  
-  const geos = [trunk];
-  spheres.forEach(s => {
-    const sphere = new THREE.IcosahedronGeometry(s.r, 2);
-    sphere.translate(s.x, s.y, s.z);
-    geos.push(sphere);
-  });
-  
-  const positions = geos.map(g => g.attributes.position.array);
-  const totalLength = positions.reduce((sum, arr) => sum + arr.length, 0);
-  const merged = new Float32Array(totalLength);
-  let offset = 0;
-  positions.forEach(arr => {
-    merged.set(arr, offset);
-    offset += arr.length;
-  });
-  
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(merged, 3));
-  geo.computeVertexNormals();
-  return geo;
+// ---------- Toon foliage: smooth low-poly blobs, cel-shaded, outlined ----------
+// Vertex colour white = takes the instance (leaf) colour, anything else is kept (trunk, apples).
+function paint(geo, hex) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  return g;
+}
+function blob(r, x, y, z, sy = 0.9, detail = 1) {
+  const g = new THREE.IcosahedronGeometry(r, detail); g.scale(1, sy, 1); g.translate(x, y, z); return paint(g, 0xffffff);
+}
+function trunk(r0, r1, h) {
+  const g = new THREE.CylinderGeometry(r0, r1, h, 6, 1, true); g.translate(0, h / 2, 0); return paint(g, PAL.trunk);
+}
+function finish(parts) { const g = mergeGeometries(parts); g.computeBoundingSphere(); return setSmoothOutlineDir(g); }
+function createToonOak() {
+  return finish([trunk(0.24, 0.34, 4.6), blob(2.7, 0, 5.9, 0), blob(2.1, -1.2, 5.2, 0.8), blob(1.9, 1.1, 5.4, -0.7), blob(1.7, 0.2, 7.0, 0.3, 0.85)]);
+}
+function createToonBeech() {
+  return finish([trunk(0.2, 0.3, 5.0), blob(2.4, 0, 6.2, 0, 1.1), blob(1.8, -0.8, 5.4, 0.5), blob(1.6, 0.5, 7.4, -0.2, 1.0)]);
+}
+function createToonApple() {
+  const parts = [trunk(0.17, 0.26, 2.6), blob(2.2, 0, 3.7, 0, 0.8), blob(1.6, -1.0, 3.4, 0.6, 0.8), blob(1.5, 0.9, 3.5, -0.6, 0.8)];
+  // a few red apples dotted on the crown
+  const ap = [[1.6, 3.4, 1.2], [-1.9, 3.1, -0.4], [0.4, 3.0, 2.0], [-0.6, 4.3, -1.7], [2.0, 3.8, -0.6], [-1.2, 2.8, 1.6], [0.9, 4.6, 1.1]];
+  for (const [x, y, z] of ap) { const g = new THREE.IcosahedronGeometry(0.2, 0); g.translate(x, y, z); parts.push(paint(g, 0xd9412f)); }
+  return finish(parts);
+}
+// Lombardy poplar: tall slim column (field edges, along lanes)
+function createToonPoplar() {
+  return finish([trunk(0.18, 0.28, 3.0), blob(1.5, 0, 5.0, 0, 1.9), blob(1.25, 0, 8.4, 0, 2.0), blob(0.85, 0, 11.0, 0, 1.6)]);
+}
+// Pollarded willow ("têtard" of the Norman bocage): thick short trunk, round puffy crown
+function createToonWillow() {
+  return finish([trunk(0.45, 0.55, 2.2), blob(1.6, 0, 3.4, 0, 0.75), blob(1.2, 1.0, 3.2, 0.4, 0.7), blob(1.1, -0.9, 3.3, -0.5, 0.7)]);
+}
+// Hedge segment ~3 m long along local X (aligned with the road / field edge)
+function createToonHedge() {
+  return finish([blob(1.0, -0.95, 0.85, 0, 0.85), blob(1.15, 0.05, 0.95, 0.05, 0.85), blob(0.95, 1.0, 0.8, -0.05, 0.85)]);
 }
 
-function createRealisticBeech() {
-  const trunk = new THREE.CylinderGeometry(0.20, 0.28, 5.2, 8);
-  trunk.translate(0, 2.6, 0);
-  
-  // Beech: more upright, slightly elongated crown
-  const spheres = [
-    { r: 2.4, x: 0, y: 6.0, z: 0 },
-    { r: 1.9, x: -0.7, y: 5.5, z: 0.5 },
-    { r: 1.7, x: 0.6, y: 5.8, z: -0.4 },
-    { r: 1.5, x: 0, y: 6.6, z: 0 }
-  ];
-  
-  const geos = [trunk];
-  spheres.forEach(s => {
-    const sphere = new THREE.IcosahedronGeometry(s.r, 2);
-    sphere.translate(s.x, s.y, s.z);
-    geos.push(sphere);
-  });
-  
-  const positions = geos.map(g => g.attributes.position.array);
-  const totalLength = positions.reduce((sum, arr) => sum + arr.length, 0);
-  const merged = new Float32Array(totalLength);
-  let offset = 0;
-  positions.forEach(arr => {
-    merged.set(arr, offset);
-    offset += arr.length;
-  });
-  
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(merged, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createAppleTree() {
-  const trunk = new THREE.CylinderGeometry(0.18, 0.26, 3.2, 6);
-  trunk.translate(0, 1.6, 0);
-  
-  // Apple tree: lower, rounder crown
-  const spheres = [
-    { r: 2.3, x: 0, y: 3.9, z: 0 },
-    { r: 1.7, x: -0.7, y: 3.5, z: 0.6 },
-    { r: 1.5, x: 0.6, y: 3.6, z: -0.5 }
-  ];
-  
-  const geos = [trunk];
-  spheres.forEach(s => {
-    const sphere = new THREE.IcosahedronGeometry(s.r, 2);
-    sphere.translate(s.x, s.y, s.z);
-    geos.push(sphere);
-  });
-  
-  const positions = geos.map(g => g.attributes.position.array);
-  const totalLength = positions.reduce((sum, arr) => sum + arr.length, 0);
-  const merged = new Float32Array(totalLength);
-  let offset = 0;
-  positions.forEach(arr => {
-    merged.set(arr, offset);
-    offset += arr.length;
-  });
-  
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(merged, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-// Haie bocagère dense et réaliste
-function createHedge() {
-  // Multiple small spheres clustered for dense hedge appearance
-  const spheres = [];
-  for (let i = 0; i < 4; i++) {
-    const s = new THREE.IcosahedronGeometry(0.8 + rand() * 0.4, 1);
-    s.translate((rand() - 0.5) * 0.6, 0.8 + rand() * 0.5, (rand() - 0.5) * 0.6);
-    spheres.push(s);
-  }
-  
-  const positions = spheres.map(g => g.attributes.position.array);
-  const totalLength = positions.reduce((sum, arr) => sum + arr.length, 0);
-  const merged = new Float32Array(totalLength);
-  let offset = 0;
-  positions.forEach(arr => {
-    merged.set(arr, offset);
-    offset += arr.length;
-  });
-  
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(merged, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-export function addNormandyVegetation(scene, track, terrain, max = 9000) {
-  const oaks = [], beeches = [], apples = [], roadHedges = [], fieldHedges = [];
+export function addNormandyVegetation(scene, track, terrain, maxField = 6500) {
+  const oaks = [], beeches = [], apples = [], roadHedges = [], fieldHedges = [], poplars = [], willows = [];
   const { pts, cum, length } = track;
-  
   const along = (d) => {
     let lo = 0, hi = cum.length - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= d) lo = m; else hi = m; }
     const A = pts[lo], B = pts[hi], s = cum[hi] - cum[lo] || 1, t = (d - cum[lo]) / s;
     return { x: A.x + (B.x - A.x) * t, z: A.z + (B.z - A.z) * t, tx: (B.x - A.x) / s, tz: (B.z - A.z) / s };
   };
-  
-  // ROADSIDE HEDGES - très visibles
-  for (let d = 0; d < length; d += 4 + rand() * 3) {
-    const p = along(d);
-    for (const side of [-1, 1]) {
-      const off = side * (5.5 + rand() * 1.5);
+  const nearHouse = (x, z, r2) => (terrain.allHouses || terrain.houses).some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < (h.r ? (h.r + 2) ** 2 : r2));
+
+  // ROADSIDE HEDGES: continuous-looking rows of 3 m segments, with field gates / gaps
+  for (const side of [-1, 1]) {
+    let gapUntil = 0;
+    for (let d = 0; d < length; d += 2.6 + rand() * 0.8) {
+      if (d < gapUntil || (terrain.fenceAt && terrain.fenceAt(d, side))) continue;
+      if (rand() < 0.012) { gapUntil = d + 12 + rand() * 40; continue; }
+      const p = along(d), off = side * (5.6 + rand() * 0.8);
       const x = p.x - p.tz * off, z = p.z + p.tx * off;
-      if (terrain.distTo(x, z) < 3) continue;
-      if (terrain.houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 60)) continue;
+      if (terrain.distTo(x, z) < 3.5) continue;
+      if (nearHouse(x, z, 70)) continue;
       const y = terrain.heightAt(x, z);
-      roadHedges.push({ x, y: y - 0.15, z, s: 0.7 + rand() * 0.3, r: rand() * 6.28 });
+      roadHedges.push({ x, y: y - 0.15, z, s: 0.75 + rand() * 0.3, r: Math.atan2(-p.tz, p.tx) + (rand() - 0.5) * 0.25 });
     }
   }
-  
-  // FIELD TREES and HEDGEROWS
-  for (let tries = 0; tries < 130000 && oaks.length + beeches.length + apples.length + fieldHedges.length < max - roadHedges.length; tries++) {
+
+  // FIELD TREES, BOCAGE HEDGEROWS, ORCHARDS
+  const fieldCount = () => oaks.length + beeches.length + apples.length + fieldHedges.length + poplars.length + willows.length;
+  for (let tries = 0; tries < 160000 && fieldCount() < maxField; tries++) {
     const p = pts[Math.floor(rand() * pts.length)];
-    const a = rand() * Math.PI * 2, r = 9 + Math.pow(rand(), 1.6) * 1000;
+    const a = rand() * Math.PI * 2, r = 9 + Math.pow(rand(), 1.5) * 1100;
     const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
     const zc = terrain.classify(x, z);
-    
     if (zc === 'hedgerow') {
-      if (terrain.distTo(x, z) < 8) continue;
-      if (terrain.houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 65)) continue;
+      if (terrain.distTo(x, z) < 8 || nearHouse(x, z, 65)) continue;
       const y = terrain.heightAt(x, z);
-      const item = { x, y: y - 0.18, z, s: 0.7 + rand() * 0.4, r: rand() * 6.28 };
-      const treeChance = rand();
-      if (treeChance < 0.15) oaks.push(item);
-      else if (treeChance < 0.25) beeches.push(item);
+      // orient along the hedgerow: probe which direction stays in the hedge band
+      const e = 7, hx = terrain.classify(x + e, z) === 'hedgerow' && terrain.classify(x - e, z) === 'hedgerow';
+      const item = { x, y: y - 0.18, z, s: 0.8 + rand() * 0.45, r: (hx ? 0 : Math.PI / 2) + (rand() - 0.5) * 0.3 };
+      const tc = rand();
+      if (tc < 0.16) oaks.push(item);
+      else if (tc < 0.24) beeches.push(item);
+      else if (tc < 0.28) poplars.push(item);
+      else if (tc < 0.32) willows.push(item);
       else fieldHedges.push(item);
     } else if (zc === 'orchard') {
-      if (terrain.distTo(x, z) < 8) continue;
-      if (terrain.houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 65)) continue;
-      const y = terrain.heightAt(x, z);
-      apples.push({ x, y: y - 0.18, z, s: 0.75 + rand() * 0.4, r: rand() * 6.28 });
-    } else if ((zc === 'meadow' || zc === 'pasture') && rand() < 0.055) {
-      if (terrain.distTo(x, z) < 8) continue;
-      if (terrain.houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 75)) continue;
-      const y = terrain.heightAt(x, z);
-      const item = { x, y: y - 0.18, z, s: 0.85 + rand() * 0.6, r: rand() * 6.28 };
-      if (rand() < 0.6) oaks.push(item);
-      else beeches.push(item);
+      if (terrain.distTo(x, z) < 8 || nearHouse(x, z, 65)) continue;
+      apples.push({ x, y: terrain.heightAt(x, z) - 0.18, z, s: 0.8 + rand() * 0.35, r: rand() * 6.28 });
+    } else if ((zc === 'meadow' || zc === 'pasture') && rand() < 0.03) {
+      if (terrain.distTo(x, z) < 8 || nearHouse(x, z, 75)) continue;
+      const item = { x, y: terrain.heightAt(x, z) - 0.18, z, s: 0.9 + rand() * 0.6, r: rand() * 6.28 };
+      const tt = rand();
+      if (tt < 0.5) oaks.push(item); else if (tt < 0.8) beeches.push(item); else willows.push(item);
     }
   }
 
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  const instCol = (geo, mat, list) => {
-    if (!list.length) return;
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
-    const col = new THREE.Color();
-    list.forEach((it, i) => {
-      q.setFromAxisAngle(up, it.r);
-      sc.setScalar(it.s);
-      v.set(it.x, it.y, it.z);
-      im.setMatrixAt(i, m.compose(v, q, sc));
-      
-      // Vivid green variation (Zwift-style)
-      const hue = 0.28 + (rand() - 0.5) * 0.05;
-      const sat = 0.45 + rand() * 0.15;
-      const light = 0.38 + rand() * 0.12;
-      col.setHSL(hue, sat, light);
-      im.setColorAt(i, col);
-    });
-    im.castShadow = true;
-    im.receiveShadow = true;
-    scene.add(im);
+  // Spatial chunks (500 m tiles): frustum culling works for the view AND the
+  // ±60 m shadow camera, and far chunks / outlines are switched off by distance.
+  const TILE = 700, chunks = [];
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
+  const build = (geo, mat, list, palette, far, outline) => {
+    const tiles = new Map();
+    for (const it of list) { const k = `${Math.floor(it.x / TILE)},${Math.floor(it.z / TILE)}`; (tiles.get(k) || tiles.set(k, []).get(k)).push(it); }
+    for (const items of tiles.values()) {
+      const im = new THREE.InstancedMesh(geo, mat, items.length);
+      items.forEach((it, i) => {
+        q.setFromAxisAngle(up, it.r); sc.set(it.s * (it.sx || 1), it.s, it.s); v.set(it.x, it.y, it.z);
+        im.setMatrixAt(i, m.compose(v, q, sc));
+        col.set(palette[Math.floor(rand() * palette.length)]).offsetHSL((rand() - 0.5) * 0.015, 0, (rand() - 0.5) * 0.04);
+        im.setColorAt(i, col);
+      });
+      im.computeBoundingSphere();
+      im.castShadow = true; im.receiveShadow = true;
+      scene.add(im);
+      const ch = { im, far, center: im.boundingSphere.center.clone(), radius: im.boundingSphere.radius, ol: null };
+      if (outline) { ch.ol = makeOutline(im); scene.add(ch.ol); }
+      chunks.push(ch);
+    }
   };
+  const leafMat = toonInstanceMat(), hedgeMat = toonInstanceMat();
+  build(createToonOak(), leafMat, oaks, PAL.leaf, 2600, true);
+  build(createToonBeech(), leafMat, beeches, PAL.leaf, 2600, true);
+  build(createToonApple(), leafMat, apples, PAL.apple, 2000, true);
+  build(createToonPoplar(), leafMat, poplars, [0x5aa64a, 0x6cb550, 0x4c9a44], 2600, true);
+  build(createToonWillow(), leafMat, willows, [0x9cc27a, 0x8fbb78, 0xa8c98a], 2000, true);
+  // road + field hedges share one geometry -> one instanced mesh per tile
+  build(createToonHedge(), hedgeMat, roadHedges.concat(fieldHedges), PAL.hedge, 1600, true);
 
-  const inst = (geo, mat, list) => {
-    if (!list.length) return;
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((it, i) => {
-      q.setFromAxisAngle(up, it.r);
-      sc.setScalar(it.s);
-      v.set(it.x, it.y, it.z);
-      im.setMatrixAt(i, m.compose(v, q, sc));
-    });
-    im.castShadow = true;
-    im.receiveShadow = true;
-    scene.add(im);
-  };
-
-  // Materials PBR
-  const oakMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0, envMapIntensity: 0.3 });
-  const beechMat = new THREE.MeshStandardMaterial({ roughness: 0.80, metalness: 0, envMapIntensity: 0.3 });
-  const appleMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, envMapIntensity: 0.25 });
-  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x5a8048, roughness: 0.90, metalness: 0 });
-  
-  instCol(createRealisticOak(), oakMat, oaks);
-  instCol(createRealisticBeech(), beechMat, beeches);
-  instCol(createAppleTree(), appleMat, apples);
-  inst(createHedge(), hedgeMat, fieldHedges);
-  inst(createHedge(), hedgeMat, roadHedges);
-
-  return oaks.length + beeches.length + apples.length + fieldHedges.length + roadHedges.length;
+  const OUTLINE_DIST = 380;
+  (window._coastUpdaters = window._coastUpdaters || []).push((camera) => {
+    const cp = camera.position;
+    for (const ch of chunks) {
+      const d = Math.max(0, Math.hypot(ch.center.x - cp.x, ch.center.z - cp.z) - ch.radius);
+      ch.im.visible = d < ch.far;
+      if (ch.ol) ch.ol.visible = d < OUTLINE_DIST;
+    }
+  });
+  window._normandyVegChunks = chunks.length;
+  return oaks.length + beeches.length + apples.length + fieldHedges.length + roadHedges.length + poplars.length + willows.length;
 }
 
 // Cows moved to normandy-cows.js for better organization
@@ -597,126 +437,70 @@ export function addNormandyHouses(scene, track, terrain, { village = 20, hamlets
     }
   }
 
-  // Texture colombage haute définition avec fenêtres et portes
+  // Toon half-timbering: white base (walls are tinted per instance), chunky brown
+  // beams, blue windows with white frames, coloured door — flat colours only.
   const timberTex = canvasTex(512, (g, s) => {
-    g.fillStyle = '#faf7f0';
-    g.fillRect(0, 0, s, s);
-    
-    // Timber framing
-    g.strokeStyle = '#3a2515';
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, s, s);
+    g.strokeStyle = '#6a4330'; g.lineCap = 'square';
+    g.lineWidth = 14;
+    for (const x of [0.02, 0.98]) { g.beginPath(); g.moveTo(s * x, 0); g.lineTo(s * x, s); g.stroke(); }
+    g.beginPath(); g.moveTo(0, s * 0.03); g.lineTo(s, s * 0.03); g.stroke();
+    g.beginPath(); g.moveTo(0, s * 0.62); g.lineTo(s, s * 0.62); g.stroke();
     g.lineWidth = 11;
-    g.lineCap = 'round';
-    
-    for (let x = 0; x < s; x += s / 5) {
-      g.beginPath();
-      g.moveTo(x, 0);
-      g.lineTo(x, s);
-      g.stroke();
-    }
-    
-    g.beginPath();
-    g.moveTo(s * 0.2, 0);
-    g.lineTo(s * 0.4, s * 0.5);
-    g.lineTo(s * 0.2, s);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(s * 0.4, 0);
-    g.lineTo(s * 0.2, s * 0.5);
-    g.lineTo(s * 0.4, s);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(s * 0.6, 0);
-    g.lineTo(s * 0.8, s * 0.5);
-    g.lineTo(s * 0.6, s);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(s * 0.8, 0);
-    g.lineTo(s * 0.6, s * 0.5);
-    g.lineTo(s * 0.8, s);
-    g.stroke();
-    
-    for (let y = s / 3; y < s; y += s / 3) {
-      g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(s, y);
-      g.stroke();
-    }
-    
-    // Fenêtres
-    g.fillStyle = '#2a3844';
-    g.strokeStyle = '#4a3828';
-    g.lineWidth = 4;
-    const windows = [
-      [s * 0.12, s * 0.35, s * 0.15, s * 0.22],
-      [s * 0.45, s * 0.35, s * 0.15, s * 0.22],
-      [s * 0.73, s * 0.35, s * 0.15, s * 0.22]
-    ];
-    windows.forEach(([x, y, w, h]) => {
-      g.fillRect(x, y, w, h);
-      g.strokeRect(x, y, w, h);
-      g.beginPath();
-      g.moveTo(x + w / 2, y);
-      g.lineTo(x + w / 2, y + h);
-      g.moveTo(x, y + h / 2);
-      g.lineTo(x + w, y + h / 2);
-      g.stroke();
-    });
-    
-    // Porte
-    g.fillStyle = '#4a3020';
-    g.fillRect(s * 0.42, s * 0.68, s * 0.16, s * 0.28);
-    g.strokeStyle = '#3a2515';
-    g.lineWidth = 3;
-    g.strokeRect(s * 0.42, s * 0.68, s * 0.16, s * 0.28);
-  });
-
-  const roofTex = canvasTex(512, (g, s) => {
-    g.fillStyle = '#35353d';
-    g.fillRect(0, 0, s, s);
-    const rh = 16;
-    for (let r = 0; r < s / rh; r++) {
-      for (let x = -((r % 2) * 10); x < s; x += 22) {
-        const v = 42 + rand() * 38;
-        g.fillStyle = `rgb(${v},${v},${v + 6})`;
-        g.fillRect(x + 1, r * rh, 20, rh - 2);
-        g.fillStyle = `rgba(0,0,0,0.25)`;
-        g.fillRect(x + 1, r * rh + rh - 4, 20, 3);
-      }
-    }
+    for (const x of [0.3, 0.7]) { g.beginPath(); g.moveTo(s * x, 0); g.lineTo(s * x, s); g.stroke(); }
+    // diagonal braces (upper storey) and St Andrew's cross under the windows
+    g.beginPath(); g.moveTo(s * 0.02, s * 0.62); g.lineTo(s * 0.3, s * 0.03); g.moveTo(s * 0.98, s * 0.62); g.lineTo(s * 0.7, s * 0.03); g.stroke();
+    g.beginPath(); g.moveTo(s * 0.3, s * 0.62); g.lineTo(s * 0.7, s); g.moveTo(s * 0.7, s * 0.62); g.lineTo(s * 0.3, s); g.stroke();
+    const win = (x, y, w, h) => {
+      g.fillStyle = '#fbfaf4'; g.fillRect(x - 6, y - 6, w + 12, h + 12);
+      g.fillStyle = '#4f86b5'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#8fc1e3'; g.beginPath(); g.moveTo(x, y + h * 0.55); g.lineTo(x + w * 0.55, y); g.lineTo(x + w * 0.8, y); g.lineTo(x, y + h * 0.85); g.fill();
+      g.fillStyle = '#fbfaf4'; g.fillRect(x + w / 2 - 3, y, 6, h); g.fillRect(x, y + h / 2 - 3, w, 6);
+      g.strokeStyle = '#313b42'; g.lineWidth = 3; g.strokeRect(x - 6, y - 6, w + 12, h + 12);
+    };
+    win(s * 0.4, s * 0.18, s * 0.2, s * 0.24);
+    win(s * 0.1, s * 0.7, s * 0.14, s * 0.18); win(s * 0.76, s * 0.7, s * 0.14, s * 0.18);
+    g.fillStyle = '#4c7a5a'; g.fillRect(s * 0.43, s * 0.68, s * 0.14, s * 0.32);
+    g.strokeStyle = '#313b42'; g.lineWidth = 3; g.strokeRect(s * 0.43, s * 0.68, s * 0.14, s * 0.32);
+    g.fillStyle = '#e8c35a'; g.beginPath(); g.arc(s * 0.54, s * 0.85, 4, 0, 7); g.fill();
   });
 
   const body = new THREE.BoxGeometry(1, 1, 1);
   body.translate(0, 0.5, 0);
+  setCentroidOutlineDir(body, 0, 0.5, 0);
   const roof = makeRoofGeometry();
-  
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: timberTex,
-    roughness: 0.88,
-    metalness: 0,
-    envMapIntensity: 0.2
-  });
-  const roofMat = new THREE.MeshStandardMaterial({
-    map: roofTex,
-    roughness: 0.92,
-    metalness: 0,
-    envMapIntensity: 0.15
-  });
-  
+  setCentroidOutlineDir(roof, 0, 0.35, 0);
+  const chim = new THREE.BoxGeometry(1, 1, 1); chim.translate(0, 0.5, 0);
+  setCentroidOutlineDir(chim, 0, 0.5, 0);
+
+  const wallMat = toonMat({ map: timberTex });
+  const roofMat = toonMat({ side: THREE.DoubleSide });
+  const chimMat = toonMat({ color: PAL.chimney });
+
   const bodyIM = new THREE.InstancedMesh(body, wallMat, list.length);
   const roofIM = new THREE.InstancedMesh(roof, roofMat, list.length);
-  
-  const mx = new THREE.Matrix4(), quat = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const chimIM = new THREE.InstancedMesh(chim, chimMat, list.length);
+
+  const mx = new THREE.Matrix4(), quat = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
   list.forEach((h, i) => {
     quat.setFromAxisAngle(up, h.rot);
     bodyIM.setMatrixAt(i, mx.compose(new THREE.Vector3(h.x, h.y, h.z), quat, new THREE.Vector3(h.w, h.h, h.d)));
     // Roof overhang + steep pitch
-    roofIM.setMatrixAt(i, mx.compose(new THREE.Vector3(h.x, h.y + h.h + 0.05, h.z), quat, new THREE.Vector3(h.w * 1.15, h.d * 0.64, h.d * 1.22)));
+    const rh = h.d * 0.64;
+    roofIM.setMatrixAt(i, mx.compose(new THREE.Vector3(h.x, h.y + h.h + 0.05, h.z), quat, new THREE.Vector3(h.w * 1.15, rh, h.d * 1.22)));
+    // brick chimney on the ridge, near one gable
+    const lx = h.w * 0.3 * (i % 2 ? 1 : -1);
+    chimIM.setMatrixAt(i, mx.compose(new THREE.Vector3(h.x + lx * Math.cos(h.rot), h.y + h.h + rh * 0.45, h.z - lx * Math.sin(h.rot)), quat, new THREE.Vector3(0.75, rh * 0.55 + 1.1, 0.75)));
+    bodyIM.setColorAt(i, col.set(PAL.walls[Math.floor(rand() * PAL.walls.length)]));
+    roofIM.setColorAt(i, col.set(PAL.roofs[Math.floor(rand() * PAL.roofs.length)]));
   });
 
-  for (const im of [bodyIM, roofIM]) {
+  for (const im of [bodyIM, roofIM, chimIM]) {
+    im.computeBoundingSphere();
     im.castShadow = true;
     im.receiveShadow = true;
     scene.add(im);
+    scene.add(makeOutline(im));
   }
   
   terrain.houses = list;

@@ -1,5 +1,6 @@
 // Décors procéduraux (Three.js pur) : ciel, mer animée, terrain, végétation, route texturée.
 import * as THREE from 'three';
+import { toonMat } from './normandy-toon.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { makeGeo } from './geo.js';
 import { ROAD_Y_LIFT, ROAD_VERGE_LIFT, ROAD_WIDTH } from './road-corridor.js';
@@ -380,6 +381,26 @@ export function addVegetation(scene, track, terrain) {
 }
 
 // ---------- route ----------
+// Normandy toon road: flat warm-grey tarmac, a few soft longitudinal streaks and
+// darker worn edges (no markings), so it reads as a clean cartoon road.
+function toonAsphalt() {
+  return canvasTex(256, (g, s) => {
+    g.fillStyle = '#7d8086'; g.fillRect(0, 0, s, s);
+    let sd = 77; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    // soft tyre-worn bands (lighter) and darker edges
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(s * 0.18, 0, s * 0.16, s); g.fillRect(s * 0.66, 0, s * 0.16, s);
+    g.fillStyle = 'rgba(40,45,55,0.18)'; g.fillRect(0, 0, s * 0.05, s); g.fillRect(s * 0.95, 0, s * 0.05, s);
+    // streaks
+    for (let i = 0; i < 26; i++) {
+      const x = r() * s, y = r() * s, L = s * (0.15 + r() * 0.5);
+      g.fillStyle = r() < 0.5 ? 'rgba(40,45,55,0.16)' : 'rgba(255,255,255,0.08)';
+      g.fillRect(x, y, 1 + r() * 1.5, L); if (y + L > s) g.fillRect(x, y - s, 1 + r() * 1.5, L);
+    }
+    // sparse light chips
+    for (let i = 0; i < 160; i++) { g.fillStyle = r() < 0.6 ? 'rgba(220,220,225,0.35)' : 'rgba(30,32,40,0.3)'; g.fillRect(r() * s, r() * s, 1.5, 1.5); }
+  });
+}
+
 export function buildRoad(scene, track, width = ROAD_WIDTH, terrain = null, useRealTerrain = false, style = 'classic') {
   if (style === 'natural' && terrain && !useRealTerrain) return buildNaturalRoad(scene, track, width, terrain);
   const { pts, cum } = track, n = pts.length;
@@ -400,7 +421,8 @@ export function buildRoad(scene, track, width = ROAD_WIDTH, terrain = null, useR
     });
   }
   
-  const asphalt = canvasTex(512, (g, s) => {
+  const toon = style === 'toon';
+  const asphalt = toon ? toonAsphalt() : canvasTex(512, (g, s) => {
     const img = g.createImageData(s, s);
     for (let i = 0; i < s * s; i++) {
       const x = i % s, y = (i / s) | 0;
@@ -437,27 +459,18 @@ export function buildRoad(scene, track, width = ROAD_WIDTH, terrain = null, useR
   // Road sits almost flush with the fitted terrain. A few centimetres of
   // lift plus a strong depth bias keep grass from covering the tarmac
   // without a visible embankment.
-  const road = new THREE.Mesh(ribbon(h, -h, ROAD_Y_LIFT, 6), new THREE.MeshStandardMaterial({ 
-    map: asphalt, 
+  const roadParams = { map: asphalt, side, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 };
+  const road = new THREE.Mesh(ribbon(h, -h, ROAD_Y_LIFT, 6), toon ? toonMat(roadParams) : new THREE.MeshStandardMaterial({ 
+    ...roadParams,
     roughness: 0.92, 
-    metalness: 0, 
-    side, 
-    polygonOffset: true, 
-    polygonOffsetFactor: -8, 
-    polygonOffsetUnits: -12 
+    metalness: 0
   }));
   road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
   
   // Grass verges (no grey shoulders, no white edge lines per user preference)
   if (!useRealTerrain) {
-    const vergeMat = new THREE.MeshStandardMaterial({ 
-      color: 0x7fb856, 
-      roughness: 1, 
-      side, 
-      polygonOffset: true, 
-      polygonOffsetFactor: -3, 
-      polygonOffsetUnits: -4 
-    });
+    const vergeParams = { color: toon ? 0x86c457 : 0x7fb856, side, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4 };
+    const vergeMat = toon ? toonMat(vergeParams) : new THREE.MeshStandardMaterial({ ...vergeParams, roughness: 1 });
     const vergeA = new THREE.Mesh(ribbon(h + 0.9, h, ROAD_VERGE_LIFT, 6), vergeMat);
     const vergeB = new THREE.Mesh(ribbon(-h, -h - 0.9, ROAD_VERGE_LIFT, 6), vergeMat);
     vergeA.renderOrder = vergeB.renderOrder = 2;
