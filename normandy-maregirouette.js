@@ -3,7 +3,7 @@
 // (flat palette vertex colours, merged geometry, inverted-hull outlines), plus the
 // ~15 s intro flyover played before the ride really starts.
 import * as THREE from 'three';
-import { toonMat, makeOutline } from './normandy-toon.js';
+import { toonMat, makeOutline, outlineMaterial } from './normandy-toon.js';
 import { B, Baker } from './normandy-world.js';
 
 let seed = 1907;
@@ -12,10 +12,10 @@ const R = (a, b) => a + (b - a) * rnd();
 
 // palette sampled from the photos (sRGB), nudged to the route's pastel toon look
 const C = {
-  render: 0xf0e2c2, renderBack: 0xe8d8b8, timber: 0x4a3326, slate: 0x687075, slateLine: 0x585f63,
-  slateLight: 0x7a8286, moss: 0x80866a, moss2: 0x75806a, ridge: 0x474c4f,
+  render: 0xfcf9ef, renderBack: 0xf4eedf, renderStain: 0xeee6d2, renderStain2: 0xe6dcc4, timber: 0x4a3326, slate: 0x7d878d, slateLine: 0x6b747a,
+  slateLight: 0x93a0a6, fascia: 0x6d6e6b, moss: 0x80866a, moss2: 0x75806a, ridge: 0x474c4f,
   brick: 0xa5513a, brickDark: 0x7e3a2a, plinth: 0x9a5c46, flint: 0xcbc3b2, flint2: 0x8f8b85,
-  shutter: 0x2f7550, slat: 0x225a3c, frame: 0xf7f5ef, glass: 0x38505f, interior: 0x2c2522,
+  shutter: 0x3a7b58, slat: 0x2b6343, frame: 0xf7f5ef, glass: 0x6b8a9c, glassDark: 0x3d5566, interior: 0x2c2522,
   door: 0x6f2e22, doorDark: 0x55231a, skyFrame: 0x8b9195,
   ivy: 0x5d9a34, ivy2: 0x86b83f, ivyDark: 0x3e7a2b,
   wLeaf: 0x9ccc60, wLeaf2: 0x80b850, wFlower: 0xa597dd, wFlower2: 0x8c7dd0, wTrunk: 0x6f6255,
@@ -26,7 +26,7 @@ const C = {
   post: 0xd8d4ca, wire: 0x9ea6a8, gateWood: 0x9a9284,
   bench: 0x9b9283, teal: 0x3f9e96, chair: 0xf3f1ea, tableGreen: 0x2f6b50,
   trunk: 0x6e5a48, leaf: 0x5f9f3e, leaf2: 0x8fc45a, leaf3: 0x4b8a38,
-  dogTan: 0xc98745, dogBlack: 0x2b2522, dogWhite: 0xf6f1e6, dogEar: 0x8a5428, collar: 0x2f5fb0, nose: 0x1d1a19,
+  dogTan: 0xbf7a38, dogBlack: 0x2b2522, dogWhite: 0xf6f1e6, dogEar: 0x8a5428, collar: 0x2f5fb0, nose: 0x1d1a19,
 };
 
 // house dimensions (m): long façade along local X, front faces local +Z
@@ -59,19 +59,112 @@ const barXY = (b, x0, y0, x1, y1, z, t, color, depth = 0.08) => {
   b.box(L + t * 0.6, t, depth, (x0 + x1) / 2, (y0 + y1) / 2, z, color, 0, 0, Math.atan2(y1 - y0, x1 - x0));
 };
 
+
+// ---------------------------------------------------------------- roof geometry + slate skin
+const ROOF = (() => {
+  const ov = 0.45, zE = ZF + ov, yE = H - 0.25, a = Math.atan2(RH + 0.25, zE), L = Math.hypot(zE, RH + 0.25);
+  const slope = (f, side, n = 0.1) => ({ y: yE + (RH + 0.25) * f + Math.cos(a) * n, z: side * (zE * (1 - f) + Math.sin(a) * n) });
+  return { ov, zE, yE, a, L, slope };
+})();
+
+// Slate skin, drawn on a canvas: staggered courses of slates with soft colour variation, lighter worn
+// patches, then moss and lichen as many small clumps clustered by a cheap value noise (not flat blobs).
+// u runs along the ridge (0..1 over W+0.8 m), v from eaves (0, canvas bottom) to ridge (1, canvas top).
+export function makeSlateTexture(seedBase = 77) {
+  let sd = seedBase; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  const CW = 2048, CH = 640, cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
+  const g = cv.getContext('2d');
+  const rows = 26, rh = CH / rows, sw = 36;                       // 0.2 m courses, 0.34 m slates
+  g.fillStyle = '#6f797f'; g.fillRect(0, 0, CW, CH);
+  for (let row = 0; row < rows; row++) {
+    const y = CH - (row + 1) * rh, off = (row % 2) * sw / 2 + r() * 3;
+    for (let x = -sw; x < CW + sw; x += sw) {
+      const wdt = sw - 1 + (r() - 0.5) * 3, hs = 0.5 + r() * 0.5;
+      const L = 56 + (r() - 0.5) * 11 + (r() < 0.12 ? 8 : 0) - (r() < 0.1 ? 7 : 0), hue = 203 + (r() - 0.5) * 12, sat = 7 + r() * 5;
+      g.fillStyle = `hsl(${hue},${sat}%,${L}%)`; g.fillRect(x + off, y, wdt, rh + 2);
+      const gr = g.createLinearGradient(0, y, 0, y + rh);               // slate overlaps: dark under the next course, light lip
+      gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(0.55, 'rgba(0,0,0,0)'); gr.addColorStop(1, `rgba(20,28,34,${0.32 + 0.1 * hs})`);
+      g.fillStyle = gr; g.fillRect(x + off, y, wdt, rh + 2);
+      g.fillStyle = 'rgba(25,32,38,0.38)'; g.fillRect(x + off + wdt - 1.5, y, 1.5, rh);   // vertical joint
+      if (r() < 0.05) { g.fillStyle = 'rgba(25,32,38,0.4)'; g.fillRect(x + off + wdt * 0.2, y + rh * 0.2, 1.4, rh * 0.5); } // hairline crack
+    }
+  }
+  // value noise for clustering
+  const N = 64, grid = Array.from({ length: (N + 1) * (N + 1) }, () => r());
+  const noise = (u, v, f) => { const x = u * f, y = v * f, xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const h = (i, j) => grid[((j % N) * (N + 1) + (i % N))]; return (h(xi, yi) * (1 - sx) + h(xi + 1, yi) * sx) * (1 - sy) + (h(xi, yi + 1) * (1 - sx) + h(xi + 1, yi + 1) * sx) * sy; };
+  const layer = (n, colors, minN, rmin, rmax, bias, alpha) => {
+    for (let i = 0; i < n; i++) {
+      const x = r() * CW, y = r() * CH, u = x / CW, v = 1 - y / CH, nz = noise(u, v, 5) * 0.65 + noise(u, v, 13) * 0.35;
+      const lowBoost = bias === 'low' ? (1 - v) : bias === 'high' ? v : 0.5;      // moss gathers low on the slope / near the ridge
+      if (nz * (0.6 + lowBoost * 0.8) < minN) continue;
+      const rr = rmin + r() * (rmax - rmin), c = colors[Math.floor(r() * colors.length)];
+      const gr = g.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, c + Math.round(alpha * 255).toString(16).padStart(2, '0')); gr.addColorStop(1, c + '00');
+      g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, rr * (0.9 + r() * 0.6), rr * (0.55 + r() * 0.4), 0, 0, 6.3); g.fill();
+    }
+  };
+  layer(900, ['#aeb7ba', '#b9c0be', '#9fa9ad'], 0.35, 6, 22, 'mid', 0.28);                 // pale weathering
+  layer(90, ['#6f7f50', '#7f8d58'], 0.5, 28, 60, 'low', 0.22);                                 // broad soft moss stains
+  layer(1500, ['#6d7d4e', '#7a8a55', '#5f7344', '#85925e'], 0.42, 4, 14, 'low', 0.65);     // moss clumps     // moss clumps
+  layer(2200, ['#c8c28a', '#b8b48a', '#d6cf9a', '#cdbf7a'], 0.50, 1.4, 4.2, 'mid', 0.85);  // crusty yellow-green lichen spots
+  layer(700, ['#e8e6dc', '#d9dad0'], 0.50, 1.2, 3.2, 'mid', 0.8);                           // grey-white lichen
+  layer(260, ['#d58f3c', '#cc8a3a'], 0.55, 1.0, 2.4, 'high', 0.8);                          // orange lichen near the ridge
+  g.globalCompositeOperation = 'multiply';
+  for (let i = 0; i < 70; i++) {                                                             // rain streaks / dark stains
+    const x = r() * CW, y = r() * CH * 0.8, h = 60 + r() * 220, gr = g.createLinearGradient(0, y, 0, y + h);
+    gr.addColorStop(0, 'rgba(120,125,125,0)'); gr.addColorStop(0.5, 'rgba(135,140,140,0.22)'); gr.addColorStop(1, 'rgba(120,125,125,0)');
+    g.fillStyle = gr; g.fillRect(x, y, 4 + r() * 10, h);
+  }
+  g.globalCompositeOperation = 'source-over';
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+  return tex;
+}
+
+// One geometry for both roof pitches: a slightly raised skin over the slabs, UV'd for the texture above.
+export function buildRoofSkin() {
+  const { slope } = ROOF, pos = [], nor = [], uv = [], dir = [], idx = [];
+  const n = 0.185, x0 = -(W + 0.78) / 2, x1 = (W + 0.78) / 2;
+  for (const side of [1, -1]) {
+    const e = slope(-0.002, side, n), t = slope(1.0, side, n);
+    const base = pos.length / 3;
+    const q = [[x0, e.y, e.z, 0, 0], [x1, e.y, e.z, 1, 0], [x1, t.y, t.z, 1, 1], [x0, t.y, t.z, 0, 1]];
+    const nl = new THREE.Vector3(x1 - x0, 0, 0).cross(new THREE.Vector3(0, t.y - e.y, t.z - e.z)).normalize().multiplyScalar(side === 1 ? 1 : 1);
+    if (nl.y < 0) nl.negate();
+    for (const [x, y, z, u, v] of q) { pos.push(x, y, z); nor.push(nl.x, nl.y, nl.z); uv.push(side === 1 ? u : 1 - u, v); dir.push(nl.x, nl.y, nl.z); }
+    // wind CCW seen from the side the normal points to
+    const A = new THREE.Vector3(...q[0].slice(0, 3)), Bv = new THREE.Vector3(...q[1].slice(0, 3)), Cv = new THREE.Vector3(...q[2].slice(0, 3));
+    const fn = Bv.clone().sub(A).cross(Cv.clone().sub(A));
+    if (fn.dot(nl) > 0) idx.push(base, base + 1, base + 2, base, base + 2, base + 3); else idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('outlineDir', new THREE.Float32BufferAttribute(dir, 3));
+  g.setIndex(idx); g.computeBoundingSphere();
+  return g;
+}
+
 // ---------------------------------------------------------------- the house
 function shutterPanel(b, x, y, z, w, h) {
-  b.box(w, h, 0.06, x, y, z, C.shutter);
-  for (let k = 0; k < 6; k++) b.box(w * 0.8, 0.04, 0.03, x, y - h * 0.4 + (k * h * 0.8) / 5, z + 0.04, C.slat); // louvres
+  // open shutter swung flat against the wall: boards, 2 rails, louvre slats
+  const lim = W / 2 - 0.06;
+  const lo = Math.max(x - w / 2, -lim), hi = Math.min(x + w / 2, lim);
+  if (hi - lo < 0.12) return;
+  x = (lo + hi) / 2; w = hi - lo;
+  b.box(w, h, 0.05, x, y, z, C.shutter);
+  b.box(w, 0.09, 0.07, x, y + h / 2 - 0.1, z + 0.01, C.slat); b.box(w, 0.09, 0.07, x, y - h / 2 + 0.1, z + 0.01, C.slat);
+  for (let k = 0; k < 5; k++) b.box(w * 0.8, 0.035, 0.03, x, y - h * 0.34 + (k * h * 0.68) / 4, z + 0.04, C.slat); // louvres
 }
-function frontWindow(b, x, y, w, h, mode) {
+function frontWindow(b, x, y, w, h, back = false) {
+  // window with the glass visible and both shutters folded back flat on the wall
   const z = ZF + 0.06;
-  if (mode === 'closed') { shutterPanel(b, x - w * 0.27, y, z + 0.02, w * 0.52, h + 0.1); shutterPanel(b, x + w * 0.27, y, z + 0.02, w * 0.52, h + 0.1); return; }
   b.box(w + 0.16, h + 0.16, 0.06, x, y, z, C.frame);
-  b.box(w - 0.06, h - 0.06, 0.07, x, y, z + 0.015, C.glass);
+  b.box(w - 0.06, h - 0.06, 0.07, x, y, z + 0.015, C.glassDark);
+  for (const gx of [-w / 4, w / 4]) for (const gy2 of [-h / 3, 0, h / 3]) b.box(w / 2 - 0.1, h / 3 - 0.07, 0.075, x + gx, y + gy2, z + 0.02, C.glass); // lit panes
   b.box(0.06, h, 0.09, x, y, z + 0.03, C.frame);
   for (const fy of [-h / 6, h / 6]) b.box(w, 0.05, 0.09, x, y + fy, z + 0.03, C.frame);
-  shutterPanel(b, x - w * 0.82, y, z + 0.02, w * 0.52, h + 0.1); shutterPanel(b, x + w * 0.82, y, z + 0.02, w * 0.52, h + 0.1);
+  b.box(w + 0.3, 0.05, 0.14, x, y - h / 2 - 0.1, z + 0.05, C.frame); // sill
+  shutterPanel(b, x - w * 0.83, y, z + 0.02, w * 0.52, h + 0.1); shutterPanel(b, x + w * 0.83, y, z + 0.02, w * 0.52, h + 0.1);
 }
 function frontDoor(b, x, w, h, kind) {
   const z = ZF + 0.05, y = PL + h / 2;
@@ -108,7 +201,7 @@ export function buildHouse() {
   // ---- front façade timbers (from the frontal photo)
   const z = ZF + 0.035, T = C.timber;
   const up = [ // upper windows (x, mode)
-    [-7.9, 'closed'], [-4.6, 'closed'], [0.1, 'open'], [4.1, 'closed'], [7.2, 'open']];
+    [-7.9, 'open'], [-4.6, 'open'], [0.1, 'open'], [4.1, 'open'], [7.2, 'open']];
   const ground = [ // ground-floor openings: x, width, height, kind
     [-8.3, 0.9, 1.3, 'window'], [-6.35, 0.95, 2.0, 'door'], [-4.35, 1.1, 1.95, 'opening'],
     [0.1, 1.0, 1.95, 'shutters'], [2.6, 0.9, 2.0, 'door'], [6.2, 0.9, 1.3, 'window']];
@@ -138,9 +231,9 @@ export function buildHouse() {
   for (const [x0, x1] of [[0.95, 2.25], [2.25, 3.45], [5.0, 6.4]]) { diag(x0, x1, yb, yt, '/'); diag(x0, x1, yb, yt, '\\'); }
   for (const [x0, x1, d] of [[-3.7, -2.75, '/'], [-2.75, -1.8, '\\'], [3.3, 4.2, '/'], [7.0, 7.9, '\\'], [-1.2, -0.5, '/']]) diag(x0, x1, gb, gt, d);
   // windows, doors, shutters
-  for (const [x, mode] of up) frontWindow(b, x, upY, upW, upH, mode);
+  for (const [x] of up) frontWindow(b, x, upY, upW, upH);
   for (const [x, w, h, k] of ground) {
-    if (k === 'window') frontWindow(b, x, PL + 1.0 + h / 2 - 0.1, w, h, 'open');
+    if (k === 'window') frontWindow(b, x, PL + 1.0 + h / 2 - 0.1, w, h);
     else frontDoor(b, x, w, h, k);
   }
   // ---- back façade (simpler: studs, two beams, a few windows)
@@ -151,7 +244,9 @@ export function buildHouse() {
     if (!backWin.some((o) => Math.abs(x - o) < 0.7)) { b.box(0.15, BEAM - PL - 0.1, 0.08, x, (BEAM + PL) / 2, zb, T); b.box(0.15, H - BEAM - 0.15, 0.08, x, (H + BEAM) / 2, zb, T); }
   }
   for (const x of backWin) for (const y of [1.6, 4.0]) {
-    b.box(1.06, 1.26, 0.06, x, y, zb - 0.03, C.frame); b.box(0.92, 1.12, 0.07, x, y, zb - 0.045, C.glass);
+    b.box(1.06, 1.26, 0.06, x, y, zb - 0.03, C.frame); b.box(0.92, 1.12, 0.07, x, y, zb - 0.045, C.glassDark);
+    b.box(0.4, 1.0, 0.075, x - 0.22, y, zb - 0.05, C.glass); b.box(0.4, 1.0, 0.075, x + 0.22, y, zb - 0.05, C.glass); b.box(0.05, 1.12, 0.09, x, y, zb - 0.06, C.frame);
+    for (const sx of [-1, 1]) { const sw = 0.52, cx = x + sx * 0.83; b.box(sw, 1.3, 0.05, cx, y, zb - 0.045, C.shutter); b.box(sw, 0.08, 0.07, cx, y + 0.55, zb - 0.05, C.slat); b.box(sw, 0.08, 0.07, cx, y - 0.55, zb - 0.05, C.slat); for (let k = 0; k < 5; k++) b.box(sw * 0.8, 0.035, 0.03, cx, y - 0.42 + k * 0.21, zb - 0.07, C.slat); }
   }
   // ---- gable ends: posts, beams, a small window on the right gable
   for (const sx of [-1, 1]) {
@@ -163,33 +258,40 @@ export function buildHouse() {
       const top = H + RH * (1 - Math.abs(zz) / (D / 2)) - 0.2;
       if (top > H + 0.4) b.box(0.08, top - H, 0.15, xg, (top + H) / 2, zz, T);
     }
-    b.box(0.1, 0.16, D * 0.7, xg, H + RH * 0.42, 0, T);
+    b.box(0.1, 0.16, D * 0.5, xg, H + RH * 0.33, 0, T);
   }
   b.box(0.06, 1.0, 0.8, W / 2 + 0.06, H + 1.0, 0, C.frame); b.box(0.07, 0.86, 0.66, W / 2 + 0.08, H + 1.0, 0, C.glass);
-  // ---- roof: two slate slabs with an overhang, slate courses, moss, ridge, skylights
-  const ov = 0.45, zE = ZF + ov, yE = H - 0.25, a = Math.atan2(RH + 0.25, zE), L = Math.hypot(zE, RH + 0.25);
-  const slope = (f, side, n = 0.1) => ({ y: yE + (RH + 0.25) * f + Math.cos(a) * n, z: side * (zE * (1 - f) + Math.sin(a) * n) });
+  for (const sz of [-0.62, 0.62]) { b.box(0.05, 1.05, 0.4, W / 2 + 0.07, H + 1.0, sz, C.shutter); for (let k = 0; k < 4; k++) b.box(0.03, 0.035, 0.32, W / 2 + 0.1, H + 0.65 + k * 0.23, sz, C.slat); }
+  // ---- roof: two thick slate slabs (the textured slate skin is a separate mesh), eaves, verges, ridge, skylights
+  const { ov, zE, yE, a, L, slope } = ROOF;
   for (const side of [1, -1]) {
-    const m = slope(0.5, side, 0.1);
-    b.box(W + 0.8, 0.2, L + 0.12, 0, m.y, m.z, C.slate, side * a, 0, 0);
-    for (let k = 1; k < 9; k++) { const p = slope(k / 9, side, 0.205); b.box(W + 0.78, 0.02, 0.06, 0, p.y, p.z, C.slateLine, side * a, 0, 0); }
-    for (let k = 0; k < 40; k++) {
-      const p = slope(R(0.05, 0.92), side, 0.21), w = R(0.3, 1.1), d = R(0.2, 0.5);
-      b.box(w, 0.025, d, R(-W / 2, W / 2), p.y, p.z, [C.moss, C.moss2, C.slateLight][k % 3], side * a, 0, 0);
+    const m = slope(0.5, side, 0.08);
+    b.box(W + 0.8, 0.2, L + 0.12, 0, m.y, m.z, C.slate, side * a, 0, 0);                    // slab, top face just under the skin
+    const e = slope(0.0, side, 0.0), e2 = slope(0.012, side, -0.045);
+    b.box(W + 0.82, 0.11, 0.05, 0, e2.y, e2.z + side * 0.03, C.fascia, side * a, 0, 0);     // eaves board / fascia under the lower row of slates
+    for (const sx of [-1, 1]) {                                                                // verge boards on the gable ends
+      const v = slope(0.5, side, 0.12);
+      b.box(0.06, 0.12, L + 0.1, sx * (W / 2 + 0.43), v.y, v.z, C.fascia, side * a, 0, 0);
     }
+    for (let k = 0; k < 7; k++) { const q = slope(0.04, side, -0.06); b.box(0.09, 0.14, 0.5, -W / 2 + 0.6 + k * (W - 1.2) / 6, q.y - 0.06, q.z - side * 0.12, C.fascia, side * a, 0, 0); } // rafter tails
   }
-  b.box(W + 0.85, 0.22, 0.34, 0, H + RH + 0.08, 0, C.ridge);
+  // ridge: rolled ridge tiles + light mortar bedding
+  b.cyl(0.2, 0.2, W + 0.85, 6, 0, H + RH + 0.12, 0, C.ridge, 0, 0, Math.PI / 2);
+  b.box(W + 0.85, 0.05, 0.1, 0, H + RH + 0.31, 0, C.slateLight);
   for (const [x, f] of [[-3.6, 0.62], [7.4, 0.7]]) {
     const p = slope(f, 1, 0.22), q = slope(f, 1, 0.26);
-    b.box(0.66, 0.06, 0.82, x, p.y, p.z, C.skyFrame, a, 0, 0); b.box(0.52, 0.06, 0.66, x, q.y, q.z, C.glass, a, 0, 0);
+    b.box(0.66, 0.06, 0.82, x, p.y, p.z, C.skyFrame, a, 0, 0); b.box(0.52, 0.06, 0.66, x, q.y, q.z, C.glassDark, a, 0, 0);
   }
   // tall red-brick chimney on the front slope, just below the ridge, centre-left
   const cx = -1.4, cz = 0.75, cyb = H + RH - 1.3, cyt = H + RH + 1.7;
   b.box(0.95, cyt - cyb, 0.7, cx, (cyt + cyb) / 2, cz, C.brick);
   for (let y = cyb + 1.1; y < cyt - 0.2; y += 0.32) b.box(0.97, 0.03, 0.72, cx, y, cz, C.brickDark);
   b.box(1.08, 0.16, 0.82, cx, cyt + 0.02, cz, C.brickDark);
+  b.box(1.0, 0.07, 0.74, cx, cyt + 0.13, cz, C.slateLight);
+  for (const dx of [-0.2, 0.2]) b.cyl(0.11, 0.13, 0.34, 6, cx + dx, cyt + 0.3, cz, C.brickDark);
+  b.box(1.1, 0.2, 0.1, cx, cyb + 0.1, cz + 0.4, C.slateLine, a, 0, 0); // lead flashing at the foot
   // ---- ivy (left end, as in both photos) and on the right part
-  ivyPatch(b, -7.25, -5.2, 2.5, 4.9, 48);          // main column between the two left windows…
+  ivyPatch(b, -6.75, -5.75, 2.5, 4.9, 40);          // main column between the two left windows (shutters stay visible)…
   ivyPatch(b, -7.4, -6.95, 0.3, 2.6, 16);         // …running down left of the red door
   ivyPatch(b, -9.0, -7.0, 2.4, 3.3, 16);           // garland over the left ground window
   ivyPatch(b, -9.0, -8.65, 0.3, 2.4, 12);            // down the left corner
@@ -227,35 +329,92 @@ function tree(b, x, y, z, h, r, cols) {
   squash(b, r * 0.62, x, y + h * 0.82, z, cols[1], 1, 0.85, 1);
 }
 
-// the beagle (tan, black saddle, white legs/chest/muzzle, blue collar) — parts so the
-// head and tail can move during the intro
-function dogParts() {
+// The beagle: smooth ellipsoid/capsule primitives painted per vertex (white legs, chest, belly, muzzle and
+// tail tip; tan head, ears and flanks; black saddle), merged into three meshes (body, head, tail) so the head
+// can follow the camera and the tail can wag. Built in a frame where +Z is forward and Y is up, feet at y = 0.
+const DOGC = { tan: new THREE.Color(C.dogTan), black: new THREE.Color(C.dogBlack), white: new THREE.Color(C.dogWhite),
+  ear: new THREE.Color(C.dogEar), collar: new THREE.Color(C.collar), nose: new THREE.Color(C.nose), eye: new THREE.Color(0x2a1c14) };
+const mix = (c0, c1, t) => c0.clone().lerp(c1, Math.min(1, Math.max(0, t)));
+const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+// push a primitive (already positioned through m) with a per-vertex colour from colourFn(x, y, z, localNormal)
+function paint(b, geo, m, colourFn) {
+  const g = geo.index ? geo.toNonIndexed() : geo; g.applyMatrix4(m);
+  const P = g.attributes.position, N = g.attributes.normal; g.computeBoundingBox();
+  const ctr = g.boundingBox.getCenter(new THREE.Vector3());
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), c = lin(colourFn(x, y, z));
+    b.p.push(x, y, z); b.n.push(N.getX(i), N.getY(i), N.getZ(i)); b.c.push(c.r, c.g, c.b);
+    b.d.push(N.getX(i), N.getY(i), N.getZ(i));
+  }
+}
+const lin = (c) => c; // DOGC colours are THREE.Colors, already linear
+const ell = (b, cx, cy, cz, rx, ry, rz, fn, rotX = 0, rotZ = 0, seg = 12, rings = 9) => {
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, 0, rotZ)), new THREE.Vector3(rx, ry, rz));
+  paint(b, new THREE.SphereGeometry(1, seg, rings), m, fn);
+};
+const tube = (b, r0, r1, h, cx, cy, cz, fn, rotX = 0, rotZ = 0, seg = 8) => {
+  const g = new THREE.CylinderGeometry(r0, r1, h, seg, 12); // r0 at the top
+  paint(b, g, new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, 0, rotZ)), new THREE.Vector3(1, 1, 1)), fn);
+};
+export function dogParts() {
   const body = new B(), head = new B(), tail = new B();
-  body.box(0.26, 0.24, 0.56, 0, 0.38, 0, C.dogTan);
-  body.box(0.28, 0.12, 0.38, 0, 0.47, -0.04, C.dogBlack);
-  body.box(0.2, 0.08, 0.5, 0, 0.27, 0.02, C.dogWhite);
-  body.box(0.2, 0.2, 0.08, 0, 0.36, 0.28, C.dogWhite);           // chest
-  for (const x of [-0.08, 0.08]) for (const zz of [-0.2, 0.2]) {
-    body.box(0.08, 0.28, 0.08, x, 0.14, zz, C.dogWhite);
-    body.box(0.09, 0.08, 0.09, x, 0.3, zz, C.dogTan);
+  const { tan, black, white, ear, collar, nose, eye } = DOGC;
+  // coat on the torso: white belly/chest, tan flanks and haunch, black saddle over the back, tan neck
+  const coat = (x, y, z) => {
+    let c = mix(tan, black, sstep(0.335, 0.37, y) * sstep(0.22, 0.15, z) * sstep(-0.36, -0.27, z)); // saddle over the back
+    c = mix(c, white, sstep(0.235, 0.19, y));                                                            // belly
+    c = mix(c, white, sstep(0.22, 0.27, z) * sstep(0.37, 0.31, y));                                      // chest + front of the shoulders
+    return c;
+  };
+  ell(body, 0, 0.285, 0.14, 0.122, 0.145, 0.205, coat, 0, 0, 20, 14);      // chest / ribcage
+  ell(body, 0, 0.29, -0.13, 0.115, 0.13, 0.215, coat, 0, 0, 20, 14);       // loin + hindquarters
+  ell(body, 0, 0.41, 0.275, 0.088, 0.115, 0.105, (x, y, z) => mix(tan, white, sstep(0.36, 0.3, y) * 0.9), 0.6, 0, 12, 9); // thick neck rising forward
+  // collar (torus around the neck)
+  const tm = new THREE.Matrix4().compose(new THREE.Vector3(0, 0.45, 0.305), new THREE.Quaternion().setFromEuler(new THREE.Euler(-(Math.PI / 2 - 0.6), 0, 0)), new THREE.Vector3(1, 1, 1));
+  paint(body, new THREE.TorusGeometry(0.083, 0.017, 6, 16), tm, () => collar);
+  for (const sx of [-1, 1]) {
+    // front legs: white, little round paws
+    tube(body, 0.047, 0.032, 0.27, sx * 0.075, 0.135, 0.2, (x, y) => mix(white, tan, sstep(0.22, 0.27, y) * 0.8), 0, 0, 9);
+    ell(body, sx * 0.075, 0.024, 0.218, 0.04, 0.028, 0.052, () => white, 0, 0, 10, 7);
+    // hind legs: tan thigh, white hock and paw
+    ell(body, sx * 0.1, 0.25, -0.2, 0.07, 0.12, 0.105, (x, y) => mix(white, tan, sstep(0.16, 0.24, y)), 0.15, 0, 10, 8);
+    tube(body, 0.036, 0.028, 0.2, sx * 0.095, 0.1, -0.235, () => white, -0.18, 0, 8);
+    ell(body, sx * 0.095, 0.024, -0.22, 0.038, 0.026, 0.052, () => white, 0, 0, 10, 7);
   }
-  body.box(0.17, 0.16, 0.14, 0, 0.5, 0.29, C.dogTan, -0.5, 0, 0); // neck
-  body.box(0.2, 0.045, 0.06, 0, 0.5, 0.33, C.collar, -0.5, 0, 0);
-  // head (pivot at the neck: local origin)
-  head.box(0.2, 0.19, 0.2, 0, 0.06, 0.06, C.dogTan);
-  head.box(0.05, 0.16, 0.2, 0, 0.12, 0.08, C.dogWhite);            // white blaze
-  head.box(0.13, 0.1, 0.14, 0, 0.0, 0.2, C.dogWhite);              // muzzle
-  head.box(0.06, 0.045, 0.04, 0, 0.04, 0.28, C.nose);
+  // head (origin at the neck top; +Z forward): domed cranium, square muzzle, nose, eyes, long floppy ears
+  ell(head, 0, 0.035, 0.045, 0.084, 0.08, 0.094, (x, y, z) => mix(tan, white, sstep(0.017, 0.006, Math.abs(x)) * sstep(0.05, 0.085, y) * 0.95), 0, 0, 18, 12);
+  ell(head, 0, -0.012, 0.145, 0.05, 0.042, 0.085, (x, y, z) => mix(mix(tan, white, sstep(0.012, -0.012, y)), white, sstep(0.05, 0.1, z - 0.145) * 0.5), 0, 0, 14, 9);
+  ell(head, 0, 0.004, 0.228, 0.024, 0.018, 0.017, () => nose, 0, 0, 10, 7);
   for (const s of [-1, 1]) {
-    head.box(0.04, 0.2, 0.12, s * 0.12, 0.0, 0.04, C.dogEar, 0, 0, s * 0.12);
-    head.box(0.035, 0.035, 0.02, s * 0.055, 0.1, 0.165, C.nose);
+    ell(head, s * 0.05, 0.066, 0.12, 0.0155, 0.0155, 0.0155, () => eye, 0, 0, 8, 6);
+    ell(head, s * 0.085, -0.045, 0.03, 0.017, 0.105, 0.065, (x, y) => mix(ear, black, sstep(-0.04, 0.04, y) * 0.35), 0, s * 0.1, 10, 8);
   }
-  // tail (pivot at the base), sabre-shaped, white tip
-  tail.box(0.05, 0.26, 0.05, 0, 0.13, 0, C.dogTan, 0, 0, 0);
-  tail.box(0.055, 0.09, 0.055, 0, 0.3, 0, C.dogWhite);
+  // tail (origin at the root): tapered, raised sabre: tan, black band, white tip
+  tube(tail, 0.016, 0.034, 0.34, 0, 0.17, 0, (x, y) => mix(mix(tan, black, sstep(0.17, 0.2, y)), white, sstep(0.27, 0.285, y)), 0, 0, 8);
+  ell(tail, 0, 0.338, 0, 0.0165, 0.03, 0.0165, () => white, 0, 0, 8, 6);
   return { body, head, tail };
 }
-function meshFromB(b, mat, parent, outline = true) {
+
+// thinner ink outline for small things (the generic outline has a fixed 1.2 cm offset, which swamps a muzzle)
+let _dogOutline = null;
+function dogOutlineMaterial() {
+  if (_dogOutline) return _dogOutline;
+  const base = outlineMaterial();
+  const uK = { value: 0.0015 };
+  const upd = () => { uK.value = (0.9 * 2 * Math.tan(THREE.MathUtils.degToRad(30))) / Math.max(400, innerHeight); }; upd(); addEventListener('resize', upd);
+  const m = new THREE.MeshBasicMaterial({ color: base.color.clone(), side: THREE.BackSide });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uK = uK;
+    sh.vertexShader = 'attribute vec3 outlineDir;\nuniform float uK;\n' + sh.vertexShader.replace('#include <project_vertex>', `
+vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );
+vec3 oDir = normalize( mat3( modelViewMatrix ) * outlineDir );
+mvPosition.xyz += oDir * ( uK * -mvPosition.z + 0.0022 );
+gl_Position = projectionMatrix * mvPosition;`);
+  };
+  m.customProgramCacheKey = () => 'dogOutline';
+  return (_dogOutline = m);
+}
+function meshFromB(b, mat, parent, outline = true, outMat = null) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3));
@@ -263,7 +422,7 @@ function meshFromB(b, mat, parent, outline = true) {
   g.setAttribute('outlineDir', new THREE.Float32BufferAttribute(b.d, 3));
   g.computeBoundingSphere();
   const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
-  if (outline) { const o = makeOutline(m); o.position.set(0, 0, 0); o.quaternion.identity(); o.matrixAutoUpdate = true; m.add(o); }
+  if (outline) { const o = makeOutline(m); if (outMat) o.material = outMat; o.position.set(0, 0, 0); o.quaternion.identity(); o.matrixAutoUpdate = true; m.add(o); }
   parent.add(m);
   return m;
 }
@@ -424,23 +583,29 @@ export function addMareGirouette(scene, track, terrain) {
   bake.add(tiny, X, base, Z, rot, 'tiny');
   bake.add(flat, X, base, Z, rot, 'flat');
   const mat = toonMat({ vertexColors: true });
+  // slate skin: one textured mesh for both pitches (1 draw call; shadows received only, silhouette outlined by the slabs)
+  const roofMat = toonMat({ map: makeSlateTexture(), color: 0xffffff });
+  const roof = new THREE.Mesh(buildRoofSkin(), roofMat); roof.position.set(X, base, Z); roof.rotation.y = rot; roof.receiveShadow = true; roof.castShadow = false;
+  scene.add(roof);
+  (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { roof.visible = Math.hypot(X - cam.position.x, Z - cam.position.z) < 1000; });
   bake.build(scene, mat, { kinds: {
     big: { far: 2200, shadow: true, outline: true }, small: { far: 900, shadow: true, outline: true },
     tiny: { far: 320, shadow: false, outline: false }, flat: { far: 900, shadow: false, outline: false } } });
 
   // ---- the beagle on the lawn in front of the flower bed, looking towards the camera of the evening photo
-  const dog = new THREE.Group(), parts = dogParts();
-  meshFromB(parts.body, mat, dog);
-  const headPivot = new THREE.Group(); headPivot.position.set(0, 0.56, 0.36); dog.add(headPivot); meshFromB(parts.head, mat, headPivot);
-  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.46, -0.27); tailPivot.rotation.x = -0.55; dog.add(tailPivot); meshFromB(parts.tail, mat, tailPivot);
+  const dog = new THREE.Group(), parts = dogParts(), dogBody = new THREE.Group(); dog.add(dogBody); dogBody.scale.setScalar(1.25);
+  const dom = dogOutlineMaterial();
+  meshFromB(parts.body, mat, dogBody, true, dom);
+  const headPivot = new THREE.Group(); headPivot.position.set(0, 0.485, 0.33); headPivot.rotation.x = 0.12; dogBody.add(headPivot); meshFromB(parts.head, mat, headPivot, true, dom);
+  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.33, -0.335); tailPivot.rotation.x = -0.4; dogBody.add(tailPivot); meshFromB(parts.tail, mat, tailPivot, true, dom);
   const dl = { x: -3.2, z: 17.4 }, dw = W2(dl.x, dl.z);
   dog.position.set(dw.x, terrain.heightAt(dw.x, dw.z) + 0.02, dw.z);
-  dog.rotation.y = rot - 0.85;
+  dog.rotation.y = rot - 1.6;
   scene.add(dog);
   let wag = 0;
   const dogUpdate = (dt, camPos) => {
     wag += dt;
-    tailPivot.rotation.z = Math.sin(wag * 11) * 0.45;
+    tailPivot.rotation.z = Math.sin(wag * 11) * 0.38;
     if (camPos) { // head follows the camera a little
       const lp = dog.worldToLocal(camPos.clone());
       const yaw = THREE.MathUtils.clamp(Math.atan2(lp.x, lp.z), -0.8, 0.8);
@@ -461,7 +626,7 @@ const KEYS = [
   [0.0, [-34, 26, 52], [0, 3, 2]],      // high establishing shot from over the road
   [3.0, [-22, 9, 34], [-1, 3.2, 1]],    // descending, 3/4 view of the façade (evening photo)
   [5.5, [-10, 1.8, 23], [0.5, 2.8, 0]], // the evening photo's viewpoint
-  [8.0, [-4.3, 0.75, 19.8], [-3.2, 0.5, 17.4]], // down to the beagle and the flower bed
+  [8.0, [-4.15, 0.6, 19.1], [-3.2, 0.42, 17.4]], // down to the beagle and the flower bed
   [10.5, [0.0, 1.6, 12.8], [0.0, 2.7, 0]],  // the frontal photo: terrace, bench, wisteria
   [12.6, [3, 7.5, 23], null],            // crane up over the garden, turning towards the rider on the road
 ];
@@ -496,9 +661,11 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
   for (const el of document.body.children) if (el !== keep && el.tagName !== 'SCRIPT' && el.style.visibility !== 'hidden') { hidden.push(el); el.style.visibility = 'hidden'; }
   document.head.appendChild(st); document.body.appendChild(ov); ov.classList.add('bars');
   const intro = { t: 0, paused: false, done: false, duration };
+  const nearBefore = camera.near; camera.near = 0.35; camera.updateProjectionMatrix(); // allow the close-up on the beagle (game near plane is 1 m)
   const finish = () => {
     if (intro.done) return; intro.done = true;
     removeEventListener('keydown', skip, true); removeEventListener('pointerdown', skip, true);
+    camera.near = nearBefore; camera.updateProjectionMatrix();
     ov.remove(); st.remove(); for (const el of hidden) el.style.visibility = '';
     if (onDone) onDone();
   };
