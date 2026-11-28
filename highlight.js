@@ -1,6 +1,6 @@
-// Ride highlight video (≤ 15 s): replays the ridden part of the route with drone
-// cameras, auto-picked highlights and a small overlay, rendered OFFLINE at a fixed
-// timestep (each frame gets its own timestamp) so a slow iGPU never makes it stutter.
+// Ride highlight video (≤ 15 s): four real-speed clips (~3.6 s each) of the
+// best moments, rendered OFFLINE at a fixed timestep so a slow iGPU never
+// makes the video stutter. No accelerated flyover.
 // Output: MP4/H.264 via WebCodecs when the browser can encode it, else WebM/VP9,
 // else MediaRecorder (real-time pacing) as a last resort.
 import * as THREE from 'three';
@@ -14,49 +14,89 @@ export const HL_FORMATS = {
   vertical: { w: 1080, h: 1920, label: 'Vertical 9:16 (1080×1920)' },
 };
 
+const CLIP_S = 3.6; // seconds of real riding per moment
+const MAX_CLIPS = 4;
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
 
 // --- Highlights picked from the 1 Hz ride samples ---------------------------------
-export function pickHighlights(samples, track, { scenicAt = null, max = 3 } = {}) {
+export function pickHighlights(samples, track, { scenicAt = null, max = MAX_CLIPS } = {}) {
   if (!samples || samples.length < 2) return [];
   const n = samples.length, d0 = samples[0].dist, d1 = samples[n - 1].dist, span = Math.max(1, d1 - d0);
-  const out = [];
-  // 5 s rolling power
+  const cands = [];
+
   let best = -1, bi = 0;
   for (let i = 0; i < n; i++) {
     let s = 0, c = 0;
     for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) { s += samples[j].w || 0; c++; }
     if (s / c > best) { best = s / c; bi = i; }
   }
-  if (best > 0) out.push({ kind: 'power', d: samples[bi].dist, label: 'Max power', value: `${Math.round(best)} W`, prio: 2 });
-  // summit / steepest climb
+  if (best > 0) cands.push({ kind: 'power', d: samples[bi].dist, label: 'Max power', value: `${Math.round(best)} W`, prio: 3 });
+
   let aMax = -Infinity, aMin = Infinity, ai = 0;
   for (let i = 0; i < n; i++) { const a = samples[i].alt; if (a > aMax) { aMax = a; ai = i; } if (a < aMin) aMin = a; }
-  if (aMax - aMin > 25) out.push({ kind: 'summit', d: samples[ai].dist, label: 'Summit', value: `${Math.round(aMax)} m`, prio: 3 });
+  if (aMax - aMin > 25) cands.push({ kind: 'summit', d: samples[ai].dist, label: 'Summit', value: `${Math.round(aMax)} m`, prio: 4 });
   else {
     let gMax = 0, gd = 0;
     for (let d = d0; d <= d1; d += 25) { const g = sampleTrack(track, d).gradePct; if (g > gMax) { gMax = g; gd = d; } }
-    if (gMax > 4) out.push({ kind: 'climb', d: gd, label: 'Steepest climb', value: `${gMax.toFixed(1)} %`, prio: 1 });
+    if (gMax > 1.5) cands.push({ kind: 'climb', d: gd, label: 'Steepest climb', value: `${gMax.toFixed(1)} %`, prio: 2.5 });
   }
-  // top speed
-  let vMax = 0, vi = 0, vSum = 0;
-  for (let i = 0; i < n; i++) { const v = samples[i].v || 0; vSum += v; if (v > vMax) { vMax = v; vi = i; } }
-  if (vMax > 1.25 * (vSum / n)) out.push({ kind: 'speed', d: samples[vi].dist, label: 'Top speed', value: `${(vMax * 3.6).toFixed(1)} km/h`, prio: 1 });
-  // scenic (sea) spot
+
+  let vMax = 0, vi = 0;
+  for (let i = 0; i < n; i++) { const v = samples[i].v || 0; if (v > vMax) { vMax = v; vi = i; } }
+  if (vMax > 0) cands.push({ kind: 'speed', d: samples[vi].dist, label: 'Top speed', value: `${(vMax * 3.6).toFixed(1)} km/h`, prio: 2 });
+
   if (scenicAt) {
     let sBest = 0, sd = 0;
     for (let d = d0; d <= d1; d += 80) { const p = sampleTrack(track, d).pos; const s = scenicAt(p.x, p.z); if (s > sBest) { sBest = s; sd = d; } }
-    if (sBest > 0.2) out.push({ kind: 'scenic', d: sd, label: 'Sea view', value: `km ${(sd / 1000).toFixed(1)}`, prio: 4 });
+    if (sBest > 0.2) cands.push({ kind: 'scenic', d: sd, label: 'Sea view', value: `km ${(sd / 1000).toFixed(1)}`, prio: 5 });
   }
-  // keep the best, spaced along the ride
-  const gap = Math.max(200, span * 0.05), keep = [];
-  for (const h of out.sort((a, b) => b.prio - a.prio)) {
-    if (keep.length >= max) break;
-    if (keep.every((k) => Math.abs(k.d - h.d) >= gap)) keep.push(h);
-  }
+
+  cands.push({ kind: 'finish', d: d1, label: 'Finish', value: `${((d1 - d0) / 1000).toFixed(1)} km`, prio: 1.5 });
+  cands.push({ kind: 'mid', d: (d0 + d1) / 2, label: 'On the road', value: `km ${(((d0 + d1) / 2) / 1000).toFixed(1)}`, prio: 0.5 });
+  cands.push({ kind: 'start', d: d0, label: 'The start', value: `km ${(d0 / 1000).toFixed(1)}`, prio: 0 });
+
+  // Favour the real moments first. Don't fill with The start while Finish
+  // or Top speed are still available. First pass spreads clips (~8 % of the
+  // ride). Second pass may still keep Finish a few hundred metres after the
+  // climb (~600 m on Croisic), but 500 m is far enough that two moments on
+  // the same stretch (top speed ~300 m from max power) don't both appear.
+  const main = cands.filter((c) => c.prio >= 1.5);
+  const filler = cands.filter((c) => c.prio < 1.5);
+  const take = (pool, keep, gap) => {
+    for (const h of [...pool].sort((a, b) => b.prio - a.prio)) {
+      if (keep.length >= max) break;
+      if (keep.some((k) => k.kind === h.kind)) continue;
+      if (keep.every((k) => Math.abs(k.d - h.d) >= gap)) keep.push({ ...h });
+    }
+  };
+  const keep = [];
+  take(main, keep, Math.max(350, span * 0.08));
+  take(main, keep, 500);
+  take(filler, keep, Math.max(400, span * 0.1));
   return keep.sort((a, b) => a.d - b.d);
+}
+
+function lerpSample(samples, t) {
+  const n = samples.length;
+  if (t <= samples[0].t) return samples[0];
+  if (t >= samples[n - 1].t) return samples[n - 1];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (samples[mid].t <= t) lo = mid; else hi = mid; }
+  const a = samples[lo], b = samples[hi], u = (t - a.t) / Math.max(1, b.t - a.t);
+  return { dist: lerp(a.dist, b.dist, u), v: lerp(a.v || 0, b.v || 0, u), cad: lerp(a.cad || 0, b.cad || 0, u), w: lerp(a.w || 0, b.w || 0, u) };
+}
+
+function windowFor(samples, dCenter, durMs, kind) {
+  let i = 0;
+  while (i < samples.length - 1 && samples[i].dist < dCenter) i++;
+  const tC = samples[i].t, tMin = samples[0].t, tMax = samples[samples.length - 1].t;
+  const pre = kind === 'finish' ? 0.88 : kind === 'start' ? 0.08 : 0.4;
+  let t0 = tC - durMs * pre, t1 = t0 + durMs;
+  if (t1 > tMax) { t1 = tMax; t0 = Math.max(tMin, t1 - durMs); }
+  if (t0 < tMin) { t0 = tMin; t1 = Math.min(tMax, t0 + durMs); }
+  return { t0, t1 };
 }
 
 // --- Encoder: WebCodecs H.264 → MP4, VP9 → WebM ------------------------------------
@@ -80,7 +120,6 @@ async function pickEncoder(w, h, fps) {
 // --- Overlay -----------------------------------------------------------------------
 function makeOverlay(track, info, W, H) {
   const s = Math.min(W, H) / 720;
-  // mini map geometry
   const xs = track.pts.map((p) => p.x), zs = track.pts.map((p) => p.z);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
   const box = Math.round(170 * s), pad = Math.round(12 * s);
@@ -102,38 +141,24 @@ function makeOverlay(track, info, W, H) {
   return function draw(g, t, st) {
     g.save();
     g.textBaseline = 'alphabetic';
-    // mini map
     pill(g, bx, by, box, box, 14 * s, 'rgba(10,14,28,.55)');
     g.lineCap = 'round'; g.lineJoin = 'round';
     pathTo(g, 0, track.length); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 3 * s; g.stroke();
     pathTo(g, info.d0, st.d); g.strokeStyle = '#ff9f1a'; g.lineWidth = 4 * s; g.stroke();
     const [mx, my] = P(sampleTrack(track, st.d).pos);
     g.beginPath(); g.arc(mx, my, 6 * s, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3 * s; g.strokeStyle = '#ff9f1a'; g.stroke();
-    // brand + live distance (top-left)
     const tl = Math.round(24 * s);
     g.font = font(15, 600); g.fillStyle = 'rgba(255,255,255,.9)';
     g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 6 * s;
     g.fillText('VÉLO VIRTUEL', tl, tl + 14 * s);
+    g.font = font(13, 500); g.fillStyle = 'rgba(255,255,255,.8)';
+    g.fillText(info.routeName, tl, tl + 32 * s);
     g.font = font(26, 800); g.fillStyle = '#fff';
-    g.fillText(`${((st.d - info.d0) / 1000).toFixed(1)} km`, tl, tl + 48 * s);
+    g.fillText(`${((st.d - info.d0) / 1000).toFixed(1)} km`, tl, tl + 64 * s);
     g.shadowBlur = 0;
-    // title card (intro)
-    if (st.title > 0) {
-      g.globalAlpha = st.title;
-      const tw = Math.min(W - 48 * s, 760 * s), th = 108 * s, tx = (W - tw) / 2, ty = H * 0.66;
-      pill(g, tx, ty, tw, th, 18 * s, 'rgba(10,14,28,.62)');
-      g.textAlign = 'center'; g.fillStyle = '#fff';
-      let size = 38; g.font = font(size, 800);
-      while (g.measureText(info.routeName).width > tw - 40 * s && size > 18) { size -= 2; g.font = font(size, 800); }
-      g.fillText(info.routeName, W / 2, ty + 50 * s);
-      g.font = font(19, 500); g.fillStyle = 'rgba(255,255,255,.85)';
-      g.fillText(info.subtitle, W / 2, ty + 86 * s);
-      g.textAlign = 'left'; g.globalAlpha = 1;
-    }
-    // highlight label (bottom-left)
     if (st.label && st.labelA > 0) {
       g.globalAlpha = st.labelA;
-      const lx = tl, ly = H - 120 * s;
+      const lx = tl, ly = H - (st.card > 0.15 ? 230 * s : 120 * s);
       g.font = font(17, 700); const w1 = g.measureText(st.label.toUpperCase()).width;
       g.font = font(34, 800); const w2 = g.measureText(st.labelValue).width;
       const lw = Math.max(w1, w2) + 40 * s;
@@ -143,12 +168,11 @@ function makeOverlay(track, info, W, H) {
       g.font = font(34, 800); g.fillStyle = '#fff'; g.fillText(st.labelValue, lx + 22 * s, ly + 72 * s);
       g.globalAlpha = 1;
     }
-    // final stats card
     if (st.card > 0) {
       g.globalAlpha = st.card;
       const items = info.cards, cols = W >= H ? items.length : 2, rows = Math.ceil(items.length / cols);
       const cw = Math.min(200 * s, (W - 48 * s) / cols - 12 * s), ch = 92 * s, gx = 12 * s;
-      const totW = cols * cw + (cols - 1) * gx, x0 = (W - totW) / 2, y0 = H - (rows * (ch + gx)) - 56 * s;
+      const totW = cols * cw + (cols - 1) * gx, x0 = (W - totW) / 2, y0 = H - (rows * (ch + gx)) - 28 * s;
       items.forEach((it, i) => {
         const cx = x0 + (i % cols) * (cw + gx), cy = y0 + Math.floor(i / cols) * (ch + gx);
         pill(g, cx, cy, cw, ch, 16 * s, 'rgba(10,14,28,.66)');
@@ -158,7 +182,6 @@ function makeOverlay(track, info, W, H) {
       });
       g.textAlign = 'left'; g.globalAlpha = 1;
     }
-    // shot cut dip
     if (st.dip > 0) { g.fillStyle = `rgba(0,0,0,${st.dip})`; g.fillRect(0, 0, W, H); }
     g.restore();
   };
@@ -171,17 +194,31 @@ function frameAt(d, track) {
   return { pos: s.pos, dir: { x: dx, z: dz }, nrm: { x: -dz, z: dx }, grade: s.gradePct };
 }
 
-function buildTimeline(info, highlights, dur) {
-  const shots = [];
-  const intro = 2.6, outro = 2.2;
-  const hlDur = highlights.length ? Math.min(1.8, (dur - intro - outro - 4.0) / highlights.length) : 0;
-  const fly = dur - intro - outro - hlDur * highlights.length;
-  let t = 0;
-  shots.push({ kind: 'intro', t0: t, t1: (t += intro) });
-  shots.push({ kind: 'fly', t0: t, t1: (t += fly) });
-  for (const h of highlights) shots.push({ kind: 'hl', h, t0: t, t1: (t += hlDur) });
-  shots.push({ kind: 'outro', t0: t, t1: dur });
-  return shots;
+// Cameras stay close to the road so the rider is clearly visible and we don't
+// fly through seafront buildings. Angles vary by moment.
+function camFor(kind, f, u, side) {
+  const p = f.pos, dir = f.dir, n = f.nrm;
+  const put = (back, lat, up, lookFwd, lookLat, lookY, clear) => ([
+    p.x - dir.x * back + n.x * lat, p.y + up, p.z - dir.z * back + n.z * lat,
+    p.x + dir.x * lookFwd + n.x * lookLat, p.y + lookY, p.z + dir.z * lookFwd + n.z * lookLat,
+    clear,
+  ]);
+  switch (kind) {
+    case 'scenic': // gentle aerial, land side, looking past the rider to the sea
+      return put(lerp(15, 12, ease(u)), -side * 8, lerp(8.0, 6.6, ease(u)), 10, side * 16, 0.6, 5);
+    case 'power': case 'mid': // low chase
+      return put(lerp(9, 7, ease(u)), 1.8, lerp(2.1, 1.7, u), 6, 0, 1.05, 1.4);
+    case 'climb': case 'summit': { // front three-quarter, rider coming toward us
+      const ahead = lerp(12, 9, ease(u));
+      return put(-ahead, 2.4, lerp(1.8, 2.1, u), 1, 0, 1.05, 1.5);
+    }
+    case 'speed': // low side tracking
+      return put(2.2, -side * 6.4, 1.7, 3, 0, 0.95, 1.4);
+    case 'finish': // soft chase, slight rise, stays in the road corridor
+      return put(lerp(10, 12, ease(u)), side * 3.2, lerp(2.6, 4.0, ease(u)), 5, 0, 1.0, 1.8);
+    default: // start and anything else: chase
+      return put(8.5, 2.0, 2.0, 5, 0, 1.05, 1.4);
+  }
 }
 
 // --- Main ----------------------------------------------------------------------------
@@ -189,10 +226,19 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
   const { renderer, scene, camera, track, samples, groundAt, rider, riderModel, sun, sunDirection } = ctx;
   if (!samples || samples.length < 2) throw new Error('Ride a little longer first — not enough data yet.');
   const F = HL_FORMATS[format] || HL_FORMATS.landscape, W = F.w, H = F.h;
-  const dur = Math.min(15, Math.max(6, seconds)), N = Math.round(dur * fps);
   const d0 = samples[0].dist, d1 = samples[samples.length - 1].dist;
-  const highlights = pickHighlights(samples, track, { scenicAt: ctx.scenicAt });
-  const shots = buildTimeline({}, highlights, dur);
+  const highlights = pickHighlights(samples, track, { scenicAt: ctx.scenicAt, max: MAX_CLIPS });
+  if (!highlights.length) throw new Error('Ride a little longer first — not enough data yet.');
+  const clipS = Math.min(CLIP_S, Math.max(3, seconds / highlights.length));
+  const dur = Math.min(15, highlights.length * clipS);
+  const N = Math.round(dur * fps);
+  const shots = [];
+  let tAcc = 0;
+  for (let i = 0; i < highlights.length; i++) {
+    const h = highlights[i], t0 = tAcc, t1 = Math.min(dur, tAcc + clipS);
+    shots.push({ kind: 'hl', h, t0, t1, win: windowFor(samples, h.d, (t1 - t0) * 1000, h.kind), last: i === highlights.length - 1 });
+    tAcc = t1;
+  }
   const info = {
     d0, routeName: ctx.routeName,
     subtitle: `${new Date(samples[0].t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · ${((d1 - d0) / 1000).toFixed(1)} km`,
@@ -208,7 +254,6 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
     return s >= 0 ? 1 : -1;
   };
 
-  // terrain-safe camera
   const tmpLook = new THREE.Vector3();
   const place = (cx, cy, cz, lx, ly, lz, minClear = 2.5) => {
     if (groundAt) cy = Math.max(cy, groundAt(cx, cz) + minClear);
@@ -222,64 +267,20 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
 
   function stateAt(t) {
     const sh = shots.find((s) => t >= s.t0 && t < s.t1) || shots[shots.length - 1];
-    const u = clamp01((t - sh.t0) / (sh.t1 - sh.t0));
-    const st = { d: d0, title: 0, label: null, labelA: 0, card: 0, dip: 0, kind: sh.kind };
-    // short dips at cuts
-    const edge = Math.min(t - sh.t0, sh.t1 - t);
-    if (sh !== shots[0] && t - sh.t0 < 0.12) st.dip = 0.6 * (1 - (t - sh.t0) / 0.12);
-    if (sh !== shots[shots.length - 1] && sh.t1 - t < 0.08) st.dip = Math.max(st.dip, 0.6 * (1 - (sh.t1 - t) / 0.08));
-    void edge;
-    if (sh.kind === 'intro') {
-      const f = frameAt(d0 + 30, track), c = f.pos, ang = Math.atan2(f.dir.x, f.dir.z) + Math.PI + lerp(-0.7, 0.35, ease(u));
-      const R = lerp(170, 120, ease(u)), Hh = lerp(85, 60, ease(u));
-      st.d = d0 + u * 10;
-      st.cam = [c.x + Math.sin(ang) * R, c.y + Hh, c.z + Math.cos(ang) * R, c.x, c.y + 2, c.z, 20];
-      st.title = clamp01(u * 4) * clamp01((1 - u) * 5);
-    } else if (sh.kind === 'fly') {
-      const k = ease(u);
-      st.d = lerp(d0 + 10, d1, k);
-      const f = frameAt(st.d, track), back = frameAt(st.d - 95, track), ahead = frameAt(st.d + 70, track);
-      const side = seaSideAt(f.pos, f.nrm);
-      st.cam = [back.pos.x - f.nrm.x * side * 30, Math.max(back.pos.y, f.pos.y) + 58, back.pos.z - f.nrm.z * side * 30,
-        ahead.pos.x + f.nrm.x * side * 18, ahead.pos.y, ahead.pos.z + f.nrm.z * side * 18, 40]; // clears 4-storey sea-front blocks
-    } else if (sh.kind === 'hl') {
-      const h = sh.h; st.label = h.label; st.labelValue = h.value;
-      st.labelA = clamp01(u * 6) * clamp01((1 - u) * 6);
-      st.d = h.d - 12 + u * 24;
-      const f = frameAt(st.d, track), p = f.pos;
-      const side = seaSideAt(p, f.nrm);
-      if (h.kind === 'scenic') {
-        // high on the land side, looking over the rider to the sea
-        // drone above the roofs, slightly on the land side, looking over the road to the sea
-        const up = lerp(40, 32, ease(u));
-        st.cam = [p.x - f.nrm.x * side * 18 - f.dir.x * 30, p.y + up, p.z - f.nrm.z * side * 18 - f.dir.z * 30,
-          p.x + f.nrm.x * side * 70 + f.dir.x * 50, p.y - 6, p.z + f.nrm.z * side * 70 + f.dir.z * 50, 26];
-      } else if (h.kind === 'summit' || h.kind === 'climb') {
-        // low, in front, rider coming at the camera
-        const a = frameAt(st.d + 13, track).pos;
-        st.cam = [a.x + f.nrm.x * 0.7, a.y + lerp(1.7, 2.3, u), a.z + f.nrm.z * 0.7, p.x, p.y + 1.1, p.z, 1.5];
-      } else if (h.kind === 'speed') {
-        // side tracking shot
-        st.cam = [p.x - f.nrm.x * side * 9 - f.dir.x * 2, p.y + 2.6, p.z - f.nrm.z * side * 9 - f.dir.z * 2, p.x + f.dir.x * 2, p.y + 1, p.z + f.dir.z * 2, 1.5];
-      } else {
-        // power: low chase, pushing in
-        const back = lerp(10, 6, ease(u));
-        st.cam = [p.x - f.dir.x * back + f.nrm.x * 2.2, p.y + lerp(2.2, 1.6, u), p.z - f.dir.z * back + f.nrm.z * 2.2,
-          p.x + f.dir.x * 6, p.y + 1.1, p.z + f.dir.z * 6, 1.4];
-      }
-    } else {
-      // outro: rise and orbit away from the finish
-      st.d = d1;
-      // pull back and up on the open (sea) side, behind the rider, away from the buildings
-      const f = frameAt(d1, track), c = f.pos, side = seaSideAt(c, f.nrm), k = ease(u);
-      const back = lerp(9, 34, k), lat = lerp(2.5, 22, k), up = lerp(2.6, 26, k);
-      st.cam = [c.x - f.dir.x * back + f.nrm.x * side * lat, c.y + up, c.z - f.dir.z * back + f.nrm.z * side * lat, c.x + f.dir.x * 6, c.y + 1, c.z + f.dir.z * 6, 2.2];
-      st.card = clamp01((u - 0.12) * 5);
-    }
+    const u = clamp01((t - sh.t0) / Math.max(1e-3, sh.t1 - sh.t0));
+    const ride = lerpSample(samples, lerp(sh.win.t0, sh.win.t1, u));
+    const st = { d: ride.dist, v: ride.v, cad: ride.cad, title: 0, label: sh.h.label, labelValue: sh.h.value, labelA: 0, card: 0, dip: 0, kind: sh.h.kind };
+    if (sh !== shots[0] && t - sh.t0 < 0.12) st.dip = 0.55 * (1 - (t - sh.t0) / 0.12);
+    if (!sh.last && sh.t1 - t < 0.10) st.dip = Math.max(st.dip, 0.55 * (1 - (sh.t1 - t) / 0.10));
+    st.labelA = clamp01(u * 8) * (sh.last ? clamp01((0.55 - u) * 8) : clamp01((1 - u) * 10));
+    if (sh.last) st.card = clamp01((u - 0.42) * 5);
+    const f = frameAt(st.d, track);
+    const side = seaSideAt(f.pos, f.nrm);
+    st.cam = camFor(sh.h.kind, f, u, side);
+    st.ride = ride;
     return st;
   }
 
-  // --- set up output size + offline render loop
   const oldPR = renderer.getPixelRatio(), oldSize = renderer.getSize(new THREE.Vector2());
   const oldAspect = camera.aspect, oldFov = camera.fov;
   renderer.setPixelRatio(1); renderer.setSize(W, H, false);
@@ -302,7 +303,6 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
     encoder.configure(enc.config);
     encoder._err = () => encErr;
   } else {
-    // last resort: MediaRecorder, paced in real time
     const types = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
     mime = types.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || 'video/webm';
     ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
@@ -313,22 +313,23 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
   }
 
   let poster = null;
-  const t0 = performance.now(), posterFrame = Math.round((shots[shots.length - 1].t0 + 1.6) * fps);
+  const t0 = performance.now();
+  const last = shots[shots.length - 1];
+  const posterFrame = Math.round((last.t0 + (last.t1 - last.t0) * 0.72) * fps);
   const baseSea = ctx.seaMat ? ctx.seaMat.uniforms.uTime.value : 0;
   try {
     for (let i = 0; i < N; i++) {
       const t = i / fps, st = stateAt(t);
-      // rider on the road at the ghost distance
       const s = sampleTrack(track, st.d);
       rider.position.set(s.pos.x, roadYAt(s.pos, s.dir) + 0.42, s.pos.z);
       rider.rotation.y = Math.atan2(s.dir.x, s.dir.z);
-      riderModel.update(1 / fps, st.kind === 'outro' ? 0 : 88, st.kind === 'outro' ? 0 : 9);
+      riderModel.update(1 / fps, st.cad || 80, st.v || 8);
       if (sun && sunDirection) { sun.position.set(s.pos.x + sunDirection.x * 100, s.pos.y + sunDirection.y * 100, s.pos.z + sunDirection.z * 100); sun.target.position.set(s.pos.x, s.pos.y, s.pos.z); }
       const c = st.cam; place(c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
       if (window._skyDome) window._skyDome.position.copy(camera.position);
       if (window._skyClouds) for (const cl of window._skyClouds) if (cl.userData.offset) cl.position.set(camera.position.x + cl.userData.offset.x, camera.position.y + cl.userData.offset.y, camera.position.z + cl.userData.offset.z);
       if (ctx.seaMat) ctx.seaMat.uniforms.uTime.value = baseSea + t;
-      if (window._coastUpdaters && (i % 3 === 0 || st.dip > 0)) for (const f of window._coastUpdaters) f(camera);
+      if (window._coastUpdaters && (i % 2 === 0 || st.dip > 0)) for (const fn of window._coastUpdaters) fn(camera);
       renderer.render(scene, camera);
       g.drawImage(renderer.domElement, 0, 0, W, H);
       overlay(g, t, st);
@@ -341,7 +342,7 @@ export async function renderHighlight(ctx, { format = 'landscape', seconds = 15,
         while (encoder.encodeQueueSize > 3) await new Promise((r) => setTimeout(r, 1));
       } else {
         vtrack.requestFrame();
-        const due = t0 + ((i + 1) * 1000) / fps; // real-time pacing for MediaRecorder
+        const due = t0 + ((i + 1) * 1000) / fps;
         const wait = due - performance.now(); await new Promise((r) => setTimeout(r, Math.max(0, wait)));
       }
       if (i % 6 === 0) { onProgress(i / N); await new Promise((r) => setTimeout(r, 0)); }
