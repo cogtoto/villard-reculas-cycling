@@ -202,6 +202,13 @@
       <h2 style="margin:0 0 4px">Ride summary</h2><div id="stats-route" style="opacity:.7;margin-bottom:6px"></div>
       <div id="stats-body"></div>
       <div id="stats-garmin-msg" style="margin-top:12px;font-size:13px;opacity:.85"></div>
+      <div id="hl-box" style="margin-top:14px;padding:12px;border-radius:12px;background:rgba(255,255,255,.06)">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="flex:1;min-width:160px">Highlight video (15 s)</b>
+          <select id="hl-format" class="vv-b" style="background:#34495e;color:#fff"><option value="landscape">Landscape 16:9</option><option value="square">Square 1:1</option><option value="vertical">Vertical 9:16</option></select>
+          <button id="stats-video" class="vv-b" style="background:#e67e22">🎬 Make highlight video</button></div>
+        <div id="stats-video-msg" style="margin-top:8px;font-size:13px;opacity:.85"></div>
+        <div id="hl-preview" style="margin-top:8px"></div>
+      </div>
       <div style="margin-top:8px;text-align:right"><button id="stats-garmin" class="vv-b" style="background:#2e86de">⬇ Download for Garmin</button> <button id="stats-resume" class="vv-b" style="background:#27ae60">Resume ride</button> <button id="stats-end" class="vv-b" style="background:#e74c3c">End ride</button></div>
     </div></div>
     <style>

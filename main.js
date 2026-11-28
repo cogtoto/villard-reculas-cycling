@@ -22,6 +22,7 @@ import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoa
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
 import { buildTcx, saveFile, toLatLon } from './export.js';
 import { recentHeartRate } from './hr-telemetry.js';
+import { renderHighlight } from './highlight.js';
 import { startERGMode, stopERGMode, updateTargetPower, adjustTargetPower, isERGActive, initializeERGMode } from './erg-mode.js';
 import { getCoachingMessage, getRampTestMessage, shouldShowMessage, resetCoachingTimer } from './coaching.js';
 import { placeVillageSigns, checkSignProximity, resetSignAnnouncements } from './village-signs.js';
@@ -274,6 +275,7 @@ let sun = null, sunDirection = null;
 let seaMat = null;
 let frameNo = 0;
 let groundAt = null; // hauteur du terrain (anti-caméra dans la pente)
+let routeTerrain = null; // terrain de la route (classAt pour les vues mer de la vidéo)
 let updateMinimap = null;
 let minimapCanvas = null; // Reference to minimap canvas for show/hide
 let villageSigns = []; // Village/hamlet road signs
@@ -486,6 +488,96 @@ function showStats() {
       btn.textContent = '⬇ Download for Garmin'; btn.disabled = false;
     }
   };
+  $('stats-video').onclick = () => makeHighlight($('hl-format').value);
+}
+
+// --- Highlight video (≤ 15 s) after the ride ---
+function rideCards() {
+  const avgW = S.elapsed ? S.wSum / S.elapsed : 0;
+  const hrs = S.samples.filter((s) => s.hr != null).map((s) => s.hr);
+  const cards = [
+    { l: 'Distance', v: (S.dist / 1000).toFixed(1) + ' km' },
+    { l: 'Time', v: fmtT(S.moving || S.elapsed).replace(/ 0?0s$/, '') },
+    { l: 'Avg power', v: Math.round(avgW) + ' W' },
+  ];
+  if (hrs.length) cards.push({ l: 'Avg HR', v: Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) + ' bpm' });
+  cards.push({ l: 'Climbed', v: Math.round(S.gain) + ' m' });
+  return cards;
+}
+function scenicFn() {
+  if (selectedRoute !== 'croisic' || !routeTerrain?.classAt) return null;
+  const T = routeTerrain;
+  return (x, z, point) => {
+    if (point) return T.classAt(x, z) === 1 ? 1 : 0;
+    let sea = 0, built = 0, n = 0;
+    for (let a = 0; a < 16; a++) { const c = Math.cos(a * 0.3927), s = Math.sin(a * 0.3927);
+      for (const r of [60, 140, 260]) { n++; const k = T.classAt(x + c * r, z + s * r); if (k === 1 || k === 2 || k === 3 || k === 8) sea++; else if (k === 7) built++; } }
+    return (sea - 0.6 * built) / n; // sea, beach, granite foreshore; an open coast beats a seafront town
+  };
+}
+async function makeHighlight(format = 'landscape', { download = true } = {}) {
+  const $ = (id) => document.getElementById(id), btn = $('stats-video'), msg = $('stats-video-msg');
+  if (S.samples.length < 2) { msg.textContent = 'Ride a little longer first — not enough data yet.'; return null; }
+  btn.disabled = true; const label = btn.textContent;
+  const routeName = ROUTES[selectedRoute].name;
+  window._hlActive = true;
+  $('stats').style.visibility = 'hidden';
+  const veil = document.createElement('div');
+  veil.style.cssText = 'position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:rgba(8,12,18,.86);color:#fff;font:600 17px system-ui,sans-serif';
+  veil.textContent = 'Making your highlight video… 0 %';
+  document.body.appendChild(veil);
+  try {
+    const res = await renderHighlight({
+      renderer, scene, camera, track, samples: S.samples, groundAt, rider, riderModel, sun, sunDirection, seaMat,
+      routeName, cards: rideCards(), scenicAt: scenicFn(),
+    }, { format, onProgress: (p) => { veil.textContent = `Making your highlight video… ${Math.round(p * 100)} %`; } });
+    const base = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10) + '_highlight';
+    window._hlResult = res;
+    const url = URL.createObjectURL(res.blob);
+    $('hl-preview').innerHTML = `<video src="${url}" controls autoplay muted loop playsinline style="width:100%;max-height:46vh;border-radius:10px;background:#000"></video>
+      <div style="margin-top:8px;text-align:right"><a class="vv-b" style="background:#2e86de;text-decoration:none;display:inline-block" href="${url}" download="${base}.${res.ext}">⬇ Download video (${res.ext.toUpperCase()})</a>
+      ${res.poster ? `<a class="vv-b" style="background:#8e44ad;text-decoration:none;display:inline-block" href="${URL.createObjectURL(res.poster)}" download="${base}.jpg">⬇ Photo for Garmin</a>` : ''}</div>`;
+    msg.textContent = `✓ ${res.seconds} s · ${res.width}×${res.height} · ${res.ext.toUpperCase()} · rendered in ${(res.renderMs / 1000).toFixed(1)} s. `
+      + 'Garmin Connect only accepts photos on activities: add the photo there, and post the video to Strava (≤ 30 s) or social media.';
+    void download;
+    return res;
+  } catch (e) {
+    console.error('highlight', e);
+    msg.textContent = 'Video failed: ' + (e.message || e);
+    return null;
+  } finally {
+    veil.remove();
+    $('stats').style.visibility = '';
+    window._hlActive = false;
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+if (localStorage.getItem('vv.debug') === '1') {
+  window._veloS = S;
+  window.veloMakeHighlight = (format) => makeHighlight(format);
+  window._veloScenic = () => scenicFn();
+  // Simulated ride (debug only): fills the stats with a plausible 1 Hz ride between two km marks.
+  window.veloSimRide = ({ fromKm = 0, toKm = 20, ftp = FTP_W, seed = 3 } = {}) => {
+    let r = seed; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+    Object.assign(S, { elapsed: 0, moving: 0, dist: 0, maxV: 0, gain: 0, loss: 0, lastY: null, wSum: 0, wMax: 0, samples: [] });
+    S.t0 = Date.now() - 3600e3;
+    let d = fromKm * 1000, t = 0, v = 7, hr = 105, y = sampleTrack(track, d).pos.y;
+    const end = Math.min(toKm * 1000, track.length);
+    while (d < end) {
+      const g = sampleTrack(track, d);
+      const surge = Math.sin(t / 170) > 0.93 ? 1.9 : 1; // a few hard efforts
+      const w = Math.max(60, ftp * (0.72 + 0.25 * Math.max(0, g.gradePct) / 6) * surge + (rnd() - 0.5) * 30);
+      v = stepSpeed(v, w, g.gradePct, 1, g.pos.y);
+      hr += ((95 + 0.42 * w) - hr) * 0.04;
+      const [lat, lon] = toLatLon(track.origin, g.pos.x, g.pos.z);
+      S.samples.push({ t: S.t0 + t * 1000, lat, lon, alt: g.pos.y, dist: d, w, cad: 85, v, hr: Math.round(hr) });
+      const dy = g.pos.y - y; if (dy > 0) S.gain += dy; else S.loss -= dy; y = g.pos.y;
+      S.wSum += w; S.wMax = Math.max(S.wMax, w); S.maxV = Math.max(S.maxV, v);
+      d += v; t += 1;
+    }
+    S.elapsed = S.moving = t; S.dist = d - fromKm * 1000; distanceM = d;
+    return { samples: S.samples.length, km: S.dist / 1000, minutes: t / 60 };
+  };
 }
 
 addEventListener('resize', () => {
@@ -498,6 +590,7 @@ const camPos = new THREE.Vector3();
 const tmp = new THREE.Vector3();
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.1);
+  if (window._hlActive) { requestAnimationFrame(tick); return; } // highlight video renders its own frames
   if (track) {
     // Workout logic
     if (currentWorkout && workoutStartTime > 0) {
@@ -856,6 +949,7 @@ function loadRoute() {
       if (route.roadStyle === 'coast') _pt('coast-road', () => buildCoastRoad(scene, track, 4, terrain));
       else _pt('road', () => buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic'));
       groundAt = terrain.heightAt;
+      routeTerrain = terrain;
       
       // Create minimap (works with real or procedural terrain)
       const classifyFn = terrain.classify || (() => 'flat');
