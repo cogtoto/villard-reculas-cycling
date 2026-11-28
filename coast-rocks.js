@@ -24,12 +24,12 @@ function weldedSphere(detail) {
 function sculptBlock(sd, detail, S, opt = {}) {
   seed = sd;
   const g = weldedSphere(detail), p = g.attributes.position, n = p.count, idx = g.index.array;
-  const ox = rand() * 50, oy = rand() * 50, oz = rand() * 50, pw = opt.pw ?? (3 + rand() * 1.5);
+  const ox = rand() * 50, oy = rand() * 50, oz = rand() * 50, pw = (opt.pw ?? (3 + rand() * 1.5)) + 1.6;   // plus anguleux (cube moins arrondi)
   const cuts = [];
-  for (let c = 0; c < (opt.cuts ?? 4); c++) {
+  for (let c = 0; c < (opt.cuts ?? 4) + 3; c++) {   // + 3 diaclases : faces planes, arêtes vives
     const a = rand() * Math.PI * 2, up = rand() < 0.3;
     const v = up ? new THREE.Vector3((rand() - 0.5) * 0.4, 1, (rand() - 0.5) * 0.4) : new THREE.Vector3(Math.cos(a), (rand() - 0.5) * 0.3, Math.sin(a));
-    cuts.push({ n: v.normalize(), o: 0.62 + rand() * 0.25 });
+    cuts.push({ n: v.normalize(), o: 0.5 + rand() * 0.28 });
   }
   const v = new THREE.Vector3(), d = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
@@ -39,7 +39,8 @@ function sculptBlock(sd, detail, S, opt = {}) {
     const mid = fbm(d.x * 3.3 + oz, d.y * 3.3 + ox, d.z * 3.3 + oy, 3);
     const ridge = Math.pow(1 - Math.abs(PN.noise(d.x * 2.2 + oy, d.y * 4.5 + oz, d.z * 2.2 + ox)), 7);
     const sheet = Math.pow(1 - Math.abs(Math.sin(d.y * (opt.sheets ?? 5) + big * 2)), 10);   // feuilletage horizontal
-    const r = (1 + big * 0.2 + mid * 0.09 - ridge * 0.09 - sheet * 0.06) / L;
+    const lay = (Math.round(d.y * (opt.sheets ?? 5) * 0.9 + big * 1.5) & 1) ? 1 : -1;   // strates : lits en léger retrait / saillie (dalles superposées)
+    const r = (1 + big * 0.13 + mid * 0.05 - ridge * 0.07 - sheet * 0.05 + lay * 0.035) / L;
     v.set(d.x * r * S[0], d.y * r * S[1], d.z * r * S[2]);
     for (const c of cuts) { const t = v.dot(c.n) - c.o * (Math.abs(c.n.y) > 0.6 ? S[1] : (S[0] + S[2]) / 2); if (t > 0) v.addScaledVector(c.n, -t); }   // diaclases franches (faces planes, arêtes vives)
     if (opt.flatTop && v.y > opt.flatTop * S[1]) v.y = opt.flatTop * S[1] + (v.y - opt.flatTop * S[1]) * 0.3;
@@ -52,13 +53,13 @@ function sculptBlock(sd, detail, S, opt = {}) {
   { const Q = Float32Array.from(P);
     for (let i = 0; i < n; i++) {
       let sx = 0, sy = 0, sz = 0; for (const j of nb[i]) { sx += Q[j * 3]; sy += Q[j * 3 + 1]; sz += Q[j * 3 + 2]; }
-      const k = nb[i].size, w = 0.18;
+      const k = nb[i].size, w = 0.05;   // quasi pas d'adoucissement : on garde les facettes
       P[i * 3] = Q[i * 3] * (1 - w) + (sx / k) * w; P[i * 3 + 1] = Q[i * 3 + 1] * (1 - w) + (sy / k) * w; P[i * 3 + 2] = Q[i * 3 + 2] * (1 - w) + (sz / k) * w;
     } }
   g.computeVertexNormals();
   const N = g.attributes.normal.array, col = new Float32Array(n * 3);
-  const tones = [[0x9d9a93, 0x8c857a], [0xa39d92, 0x8f877b], [0x96938d, 0x857f76]][Math.floor(rand() * 3)];
-  const A = new THREE.Color(tones[0]), B = new THREE.Color(tones[1]), DARK = new THREE.Color(0x2a2723), EDGE = new THREE.Color(0xd0ccc4), c = new THREE.Color();
+  const tones = [[0xb4b2ac, 0x98958e], [0xbab5a8, 0x9c978b], [0xa9acac, 0x8e9292]][Math.floor(rand() * 3)];   // granite gris clair, ocre pâle, gris-bleu
+  const A = new THREE.Color(tones[0]), B = new THREE.Color(tones[1]), DARK = new THREE.Color(0x3a3a3b), EDGE = new THREE.Color(0xdedad2), c = new THREE.Color();
   let me = 0; for (let i = 0; i < n; i++) for (const j of nb[i]) me += Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]);
   me /= n * 6;
   for (let i = 0; i < n; i++) {
@@ -122,7 +123,7 @@ function buildShape(kind, sd, detail) {
 }
 
 function graniteMaterial(SEA, cliff = false) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, flatShading: true });
   m.customProgramCacheKey = () => (cliff ? 'granite-cliff' : 'granite');   // (c3 : sans clé, falaise et rochers partageaient le même programme)
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uSea = { value: SEA };
@@ -142,26 +143,33 @@ function graniteMaterial(SEA, cliff = false) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         float dist = length(vRW - cameraPosition);
         float n1 = rn(vRW * 0.33), n2 = rn(vRW * 1.9 + 7.0), n3 = rn(vRW * 6.0);
-        vec3 c = diffuseColor.rgb * 0.38 * vec3(1.0, 0.98, 0.95);   // couleurs de sommet en sRGB clair -> albédo linéaire du granite (~0.09)
-        c = mix(c, c * vec3(1.1, 0.97, 0.84), smoothstep(0.55, 0.8, n1) * 0.5);           // patines ocre / rouille
+        vec3 c = diffuseColor.rgb * 0.40 * vec3(1.02, 0.99, 0.95);   // couleurs de sommet en sRGB clair -> albédo linéaire du granite (~0.09)
+        c = mix(c, c * vec3(1.14, 0.98, 0.80), smoothstep(0.5, 0.78, n1) * 0.5);           // patines ocre / rouille
         c *= 0.93 + (n3 * 0.6 + n2 * 0.4) * 0.12 * (1.0 - smoothstep(60.0, 250.0, dist));                     // grain
         float up = clamp(vRN.y, 0.0, 1.0);
         float lp = rn(vRW * 0.9 + 3.0) * 0.7 + n3 * 0.3;
-        float lichY = smoothstep(0.66, 0.8, lp) * smoothstep(0.2, 0.7, up);                  // lichen jaune-orangé (Xanthoria), en plaques
-        c = mix(c, vec3(0.22, 0.13, 0.035), lichY * 0.5);
+        float lichY = smoothstep(0.72, 0.84, lp) * smoothstep(0.3, 0.8, up);                  // lichen jaune-orangé (Xanthoria), en plaques
+        c = mix(c, vec3(0.26, 0.19, 0.055), lichY * 0.42);
         float lichW = smoothstep(0.3, 0.16, lp) * (0.3 + up * 0.7);                         // lichen gris-blanc
-        c = mix(c, vec3(0.2, 0.2, 0.18), lichW * 0.35);
+        c = mix(c, vec3(0.30, 0.30, 0.27), lichW * 0.4);
         float rust = smoothstep(0.55, 0.8, rn(vec3(vRW.x * 0.6, vRW.y * 0.12, vRW.z * 0.6) + 11.0)) * (0.6 + 0.4 * n2);   // coulures d'oxyde de fer
-        c = mix(c, c * vec3(1.45, 0.92, 0.62), rust * 0.75);
+        c = mix(c, c * vec3(1.14, 0.97, 0.80), rust * 0.4);
         ${cliff ? `float top = smoothstep(0.72, 0.9, up) * smoothstep(uSea + 2.5, uSea + 4.0, vRW.y) * smoothstep(0.25, 0.45, rn(vRW * 0.5 + 5.0) * 0.6 + up * 0.5);
         c = mix(c, mix(vec3(0.06, 0.07, 0.03), vec3(0.11, 0.09, 0.04), n2), top);   // lande rase sur le haut de falaise` : ''}
         float wet = 1.0 - smoothstep(uSea + 0.2, uSea + 1.1 + n1 * 0.5, vRW.y);              // roche mouillée
-        c = mix(c, c * 0.5, wet);
+        c = mix(c, c * vec3(0.38, 0.44, 0.47), wet);   // base mouillée : plus sombre, froide
         float weed = 1.0 - smoothstep(uSea - 0.2, uSea + 0.45, vRW.y);                      // algues brunes
-        c = mix(c, vec3(0.035, 0.03, 0.012), weed * 0.85);
-        diffuseColor.rgb = c;`)
+        c = mix(c, vec3(0.03, 0.045, 0.03), weed * 0.85);
+        diffuseColor.rgb = c * vec3(1.04, 0.97, 1.14); // compense le fill hémisphérique bleu/vert (sky-system) qui verdit le gris`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.35, wet * 0.8);`);
+        roughnessFactor = mix(roughnessFactor, 0.35, wet * 0.8);`)
+      .replace('#include <opaque_fragment>', `
+        { // toon : éclairage en paliers doux (≈4 bandes), 70 % de l'effet
+          float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+          float s = sqrt(max(lum, 0.0)) * 9.0; s = floor(s) + smoothstep(0.38, 0.62, fract(s)); s /= 9.0;
+          outgoingLight = mix(outgoingLight, outgoingLight * (s * s / max(lum, 1e-4)), 0.7);
+        }
+        #include <opaque_fragment>`);
   };
   return m;
 }
@@ -253,7 +261,7 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
   const farMat = withNearCollapse(graniteMaterial(SEA), U, 'rock'), farCliffMat = withNearCollapse(graniteMaterial(SEA, true), U, 'rockc');
   const isCliff = (it) => it.kind === 'cliff';
   const q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
-  const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.04, 0.99, 0.92), new THREE.Color(0.95, 0.96, 0.98), new THREE.Color(1.07, 0.96, 0.86), new THREE.Color(1.18, 0.9, 0.72)];   // + granit rouillé (Le Pouliguen)
+  const tint = [new THREE.Color(1, 1, 1), new THREE.Color(1.04, 0.99, 0.92), new THREE.Color(0.95, 0.96, 0.98), new THREE.Color(1.05, 0.98, 0.9), new THREE.Color(1.06, 0.97, 0.86)];   // + granit ocre pâle
   for (const it of items) {
     seed = Math.floor(Math.abs(it.x * 13 + it.z * 7)) % 2147483646 + 1;
     q.setFromEuler(e.set((rand() - 0.5) * 0.25, it.r, (rand() - 0.5) * 0.25));
