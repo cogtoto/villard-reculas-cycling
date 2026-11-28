@@ -314,8 +314,8 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
     fog: true, transparent: true, depthWrite: false,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uSun: { value: new THREE.Vector3(-0.45, 0.42, 0.78) },
-      uDeep: { value: new THREE.Color(0x2a5778) }, uMid: { value: new THREE.Color(0x3f8c98) }, uShallow: { value: new THREE.Color(0x8cc7ad) },   // Atlantique : ardoise au large, sarcelle, vert sableux près du bord
-      uSky: { value: new THREE.Color(0xb4cfe0) }, uField: { value: null }, uRect: { value: rect },
+      uDeep: { value: new THREE.Color(0x1868b8) }, uMid: { value: new THREE.Color(0x2a98d6) }, uShallow: { value: new THREE.Color(0x58c4e0) },   // Atlantique vif : cobalt au large, azur, turquoise-bleu près du bord
+      uSky: { value: new THREE.Color(0x8cc8ec) }, uField: { value: null }, uRect: { value: rect },
     }]),
     vertexShader: `
       uniform float uTime; uniform sampler2D uField; uniform vec4 uRect;
@@ -405,10 +405,10 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
 export function coastAtmosphere(scene, renderer, sun, sunDir) {
   const before = new Set(scene.children);
   const res = normandyAtmosphere(scene, renderer, sun, sunDir);
-  // ciel Croisic seulement : moins saturé (bleu pâle délavé de l'Atlantique) — les uniforms du dôme sont propres à cet appel
+  // ciel Croisic seulement : bleu clair et vif, entre le bleu royal saturé et le bleu pâle délavé — uniforms du dôme propres à cet appel
   const U = res.dome.material.uniforms;
-  U.uHorizon.value.set(0xe6eff4); U.uMid.value.set(0xa6c8e2); U.uTop.value.set(0x6ea4d4);
-  scene.background = new THREE.Color(0x6ea4d4);
+  U.uHorizon.value.set(0xe2f0fc); U.uMid.value.set(0x7eb6e6); U.uTop.value.set(0x4b98e4);
+  scene.background = new THREE.Color(0x4b98e4);
   sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 26), THREE.MathUtils.degToRad(-28)); // +z = sud
   for (const c of scene.children) if (!before.has(c) && c.isMesh && c.geometry?.parameters?.radius === 90) c.position.copy(sunDir).multiplyScalar(3000);
   // brouillard d'altitude (installHeightFog) : near/far = bas/haut de la nappe -> voile léger au niveau de la mer
