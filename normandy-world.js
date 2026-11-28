@@ -29,7 +29,7 @@ const K = {
 };
 
 // ---------- geometry builder (local space, non-indexed, flat normals) ----------
-class B {
+export class B {
   constructor() { this.p = []; this.n = []; this.c = []; this.d = []; }
   // push a THREE geometry with colour; outline direction from part centre
   geo(g, color, mat = null, smooth = false) {
@@ -90,7 +90,7 @@ class B {
 }
 
 // ---------- tile baker ----------
-class Baker {
+export class Baker {
   constructor(tile = 600) { this.tile = tile; this.tiles = new Map(); this.tris = 0; }
   bucket(x, z, kind) {
     const k = `${Math.floor(x / this.tile)},${Math.floor(z / this.tile)}`;
@@ -109,8 +109,8 @@ class Baker {
     }
     this.tris += p.length / 9;
   }
-  build(scene, mat) {
-    const KIND = { big: { far: 2200, shadow: true, outline: true }, small: { far: 520, shadow: false, outline: true }, tiny: { far: 260, shadow: false, outline: false } };
+  build(scene, mat, opts = {}) {
+    const KIND = opts.kinds || { big: { far: 2200, shadow: true, outline: true }, small: { far: 520, shadow: false, outline: true }, tiny: { far: 260, shadow: false, outline: false } };
     const chunks = [];
     for (const t of this.tiles.values()) for (const [kind, a] of Object.entries(t)) {
       if (!a.p.length) continue;
@@ -285,7 +285,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
     const tx = (Bp.x - A.x) / s, tz = (Bp.z - A.z) / s;
     return { x: A.x + (Bp.x - A.x) * t, z: A.z + (Bp.z - A.z) * t, tx, tz, nx: -tz, nz: tx };
   };
-  const bake = new Baker(600), houses = [], stats = { buildings: 0, props: {} };
+  const bake = new Baker(600), houses = (terrain.reserved || []).map((r) => ({ ...r, type: 'reserved' })), stats = { buildings: 0, props: {} };
   const count = (k) => { stats.props[k] = (stats.props[k] || 0) + 1; };
   const free = (x, z, r) => !houses.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + r);
   const ground = (x, z, w, d, rot) => {
@@ -414,7 +414,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
     prop(P.bale, x, z, rand() * 6.28, 'big', 'bale'); bales++;
   }
 
-  terrain.houses = houses.filter((h) => h.type !== 'church');
+  terrain.houses = houses.filter((h) => h.type !== 'church' && h.type !== 'reserved');
   terrain.allHouses = houses;
   terrain.inVillage = inVillage;
   const chunks = bake.build(scene, toonMat({ vertexColors: true }));
