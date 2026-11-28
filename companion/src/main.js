@@ -1,5 +1,5 @@
 import { createTrainer } from './trainer.js';
-import { createPowerChart, zoneFor } from './chart.js';
+import { createPowerChart, createHrChart, zoneFor, zoneForHr } from './chart.js';
 import { createHrSensor, classifyBleError, mergeHrCandidates, formatHrDeviceLabel, openHrFixSettings, HR_SCAN_DURATION_MS } from './hr-sensor.js';
 import { bleCardView, formatConnectedStatus } from './ble-card-view.js';
 import { KeepAwake } from '@capacitor-community/keep-awake';
@@ -54,6 +54,13 @@ $('ftp').value = ftp;
 $('ftp').onchange = () => { const v = Math.round(Number($('ftp').value)); if (v >= 50 && v <= 600) { ftp = v; localStorage.setItem('vv.ftp', String(v)); chart.draw(); } else $('ftp').value = ftp; };
 const chart = createPowerChart($('chart'), () => ftp);
 const showZone = (w) => { const z = zoneFor(w, ftp), e = $('zone'); e.textContent = z.z; e.style.background = z.bg; e.style.color = z.fg; };
+const hrChart = createHrChart($('hr-chart'));
+const showHrZone = (bpm) => {
+  const z = zoneForHr(bpm), e = $('hr-zone');
+  e.textContent = z.z;
+  e.style.background = bpm == null ? 'transparent' : z.bg;
+  e.style.color = bpm == null ? '#999' : z.fg;
+};
 
 // ---- BLE trainer ----
 let last = { watts: 0, cadence: 0, sensor: '', hr: null }; // Added hr field
@@ -148,11 +155,22 @@ const hrSensor = createHrSensor({
     lastHrUpdate = Date.now();
     last.hr = d.bpm;
     $('hr-bpm').textContent = d.bpm;
+    hrChart.add(d.bpm);
+    showHrZone(d.bpm);
+    refreshHrChartVisibility();
     send({ type: 'companion', ...last, ts: Date.now() });
   },
   onLog: log,
   onDisconnect: () => { if (!ignoreHrDrop) showHrDisconnected(); },
 });
+
+function refreshHrChartVisibility() {
+  const block = $('hr-chart-block');
+  const show = hrSensor.connected || hrChart.hasData();
+  const wasHidden = block.hidden;
+  block.hidden = !show;
+  if (show && wasHidden) hrChart.draw();
+}
 
 // keepalive (trainer stops notifying at 0 W on some models) so the PC keeps "companion" as source
 setInterval(() => { if (trainer.connected || hrSensor.connected) send({ type: 'companion', ...last, ts: Date.now() }); }, 1000);
@@ -196,11 +214,14 @@ function showTrainerDisconnected() {
 function showHrConnected(name) {
   applyBleCard(hrEls, bleCardView({ phase: 'connected', kind: 'HR', name, deviceCount: hrFound.size }));
   setStatus('hr-status', name, 'on');
+  refreshHrChartVisibility();
 }
 
 function showHrDisconnected() {
   $('hr-bpm').textContent = '--';
   last.hr = null;
+  showHrZone(null);
+  refreshHrChartVisibility();
   applyBleCard(hrEls, bleCardView({ phase: hrFound.size ? 'pick' : 'idle', kind: 'HR', deviceCount: hrFound.size }));
   setStatus('hr-status', 'disconnected', 'off');
   hrEls.btn.disabled = false;
@@ -400,6 +421,7 @@ setInterval(() => {
   if (hrSensor.connected && last.hr && Date.now() - lastHrUpdate > 5000) {
     $('hr-bpm').textContent = '--';
     last.hr = null;
+    showHrZone(null);
   }
 }, 1000);
 
