@@ -1,10 +1,10 @@
 // Route côtière Pornichet–Le Croisic : une seule chaussée (aller-retour fusionné),
-// aspect ville (asphalte lisse + trottoir beige) en agglomération, asphalte
-// craquelé et bas-côtés graviers/herbe (comme Villard) hors agglomération.
+// enduit gravillonné (grain visible, pas un asphalte lisse) + trottoir beige en
+// agglomération ; même grain, bords craquelés et bas-côtés graviers/herbe hors ville.
 // La mer et la plage ne sont pas touchées.
 import * as THREE from 'three';
 import { ROAD_Y_LIFT, ROAD_VERGE_LIFT, ROAD_WIDTH } from './road-corridor.js';
-import { makeAsphaltTexture, makeShoulderTexture } from './road-surface.js';
+import { makeShoulderTexture } from './road-surface.js';
 
 const ROAD_TILE_M = 12;
 const SH_UNDER = 0.45, SH_W = 2.6;
@@ -152,29 +152,123 @@ function nudgeOffBeach(pts, normals, terrain) {
 }
 
 
-function makeClassicAsphalt() {
-  const s = 512, cv = document.createElement('canvas'); cv.width = cv.height = s;
-  const g = cv.getContext('2d'), img = g.createImageData(s, s);
-  const hash = (x, y) => { const k = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return k - Math.floor(k); };
-  const vnoise = (x, y) => {
+// Enduit gravillonné stylisé (toon) : liant sombre + puces de granit lisibles,
+// variation à moyenne échelle pour que le grain tienne de loin. Tuile périodique.
+function makeCoastAsphalt({ country = false, widthM = 4, lenM = 6, edgeM = 0.32 } = {}) {
+  const W = 512, H = country ? 1024 : 512;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), img = g.createImageData(W, H), D = img.data;
+  const PY = 32;
+  const phash = (x, y) => { const k = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return k - Math.floor(k); };
+  const pnoise = (x, y) => {
     const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
     const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-    const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+    const y0 = ((yi % PY) + PY) % PY, y1 = (y0 + 1) % PY;
+    const a = phash(xi, y0), b = phash(xi + 1, y0), c = phash(xi, y1), d = phash(xi + 1, y1);
     return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
   };
-  const fbm = (x, y) => { let s2 = 0, a = 0.5, f = 1; for (let i = 0; i < 4; i++) { s2 += a * vnoise(x * f, y * f); f *= 2; a *= 0.5; } return s2; };
-  for (let i = 0; i < s * s; i++) {
-    const x = i % s, y = (i / s) | 0;
-    const aggregate = fbm(x * 0.08, y * 0.08) * 18, wear = fbm(x * 0.02, y * 0.02) * 10;
-    const gravel = (Math.random() < 0.015 ? 25 : 0);
-    const v = 48 + aggregate + wear + gravel + Math.random() * 8;
-    img.data.set([v, v + 1, v + 3, 255], i * 4);
+  const pfbm = (x, y, oct = 3) => { let s = 0, a = 0.5, f = 1, n = 0; for (let i = 0; i < oct; i++) { s += a * pnoise(x * f, y * f); n += a; f *= 2; a *= 0.5; } return s / n; };
+  const cell = 0.052, nV = Math.round(lenM / cell), cellV = lenM / nV;
+  const cellF = 0.026, nVF = Math.round(lenM / cellF), cellVF = lenM / nVF;
+  const stones = [
+    [120, 116, 108],
+    [104, 100, 94],
+    [88, 86, 82],
+    [112, 106, 92],
+    [76, 74, 71],
+  ];
+  const nearest = (um, vm, cellX, cellY, nCellsV) => {
+    const gx = um / cellX, gy = vm / cellY;
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    let best = 9, bestH = 0, bx = 0, by = 0;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      const cx = ix + ox, cy = iy + oy;
+      const ncy = ((cy % nCellsV) + nCellsV) % nCellsV;
+      const h = phash(cx * 1.17 + cellX * 13, ncy * 2.31 + cellY * 7);
+      const jx = cx + 0.12 + 0.76 * h;
+      const jy = cy + 0.12 + 0.76 * phash(cx * 3.07 + 19, ncy * 1.9 + 7);
+      const dx = gx - jx, dy = gy - jy;
+      const d = dx * dx + dy * dy;
+      if (d < best) { best = d; bestH = h; bx = dx; by = dy; }
+    }
+    const ang = Math.atan2(by, bx) + bestH * 6.2;
+    const lump = 1 + 0.32 * Math.sin(3 * ang) + 0.12 * Math.sin(5 * ang + 1.1);
+    const ecc = 1 + (bestH - 0.5) * 0.35;
+    const dist = Math.sqrt(bx * bx * ecc + by * by / ecc) * lump;
+    return { dist, h: bestH };
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4, um = (x / W) * widthM, vm = (y / H) * lenM;
+    const ny = (y / H) * PY;
+    const wear = pfbm(um * 0.55, ny * 0.45, 3);
+    const blot = pfbm(um * 1.6, ny * 1.3, 2);
+    const c1 = nearest(um, vm, cell, cellV, nV);
+    const c2 = nearest(um + 0.4, vm, cellF, cellVF, nVF);
+    const grit = phash(x * 0.31 + 3, ((y % H) + 11) * 0.17);
+    let br = 58 + (wear - 0.5) * 20 + (blot - 0.5) * 10 + (grit - 0.5) * 12;
+    let bg = 57 + (wear - 0.5) * 18 + (blot - 0.5) * 9 + (grit - 0.5) * 11;
+    let bb = 54 + (wear - 0.5) * 15 + (blot - 0.5) * 8 + (grit - 0.5) * 10;
+    // ornières un peu plus usées, le grain reste
+    const wt = Math.min(Math.abs(um / widthM - 0.32), Math.abs(um / widthM - 0.68));
+    const track = Math.max(0, 1 - wt * 16);
+    br += track * 6; bg += track * 5; bb += track * 4;
+    let r = br, gg = bg, b = bb;
+    const rad1 = 0.48 + c1.h * 0.22 + (blot - 0.5) * 0.05;
+    const kTrack = 0.88 - track * 0.10;
+    if (c1.dist < rad1) {
+      const pal = stones[(c1.h * stones.length * 0.999) | 0];
+      const rim = Math.min(1, Math.max(0, (c1.dist - (rad1 - 0.07)) / 0.07));
+      const k = kTrack * (1 - rim * 0.55);
+      r = pal[0] * k + br * (1 - k);
+      gg = pal[1] * k + bg * (1 - k);
+      b = pal[2] * k + bb * (1 - k);
+    }
+    const rad2 = 0.42 + c2.h * 0.18;
+    if (c2.dist < rad2) {
+      const pal2 = stones[(c2.h * 3.7 | 0) % stones.length];
+      const k2 = (0.45 - track * 0.08) * Math.min(1, (rad2 - c2.dist) / rad2);
+      r += (pal2[0] - r) * k2; gg += (pal2[1] - gg) * k2; b += (pal2[2] - b) * k2;
+    }
+    let a = 255;
+    if (country) {
+      const de = Math.min(um, widthM - um);
+      const side = um < widthM / 2 ? 0 : 1;
+      const ragged = edgeM * (0.25 + 0.9 * pfbm(side * 8 + 3, ny * 4, 3)) + (pnoise(side * 20 + 7, ny * 12) - 0.5) * 0.06;
+      if (de < ragged) a = 0;
+      else if (de < ragged + 0.35) {
+        const kk = 1 - (de - ragged) / 0.35;
+        r += 14 * kk; gg += 10 * kk; b += 2 * kk;
+      }
+    }
+    D[o] = r; D[o + 1] = gg; D[o + 2] = b; D[o + 3] = a;
   }
   g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 1);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
+  if (country) {
+    let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const crack = (x, y, ang, len, w) => {
+      g.lineWidth = w; g.strokeStyle = `rgba(36,36,38,${0.28 + rnd() * 0.2})`; g.beginPath(); g.moveTo(x, y);
+      for (let i = 0; i < len; i++) {
+        ang += (rnd() - 0.5) * 0.85; x += Math.cos(ang) * 6; y += Math.sin(ang) * 6; g.lineTo(x, y);
+      }
+      g.stroke();
+    };
+    for (const dy of [0, -H, H]) {
+      seed = 11;
+      g.save(); g.translate(0, dy);
+      for (let i = 0; i < 18; i++) crack(rnd() * W, rnd() * H, rnd() * Math.PI * 2, 8 + rnd() * 28, 0.7 + rnd() * 0.4);
+      for (let i = 0; i < 6; i++) crack(rnd() < 0.5 ? 28 + rnd() * 46 : W - 28 - rnd() * 46, rnd() * H, Math.PI / 2 + (rnd() - 0.5) * 0.3, 24 + rnd() * 32, 0.85);
+      g.restore();
+    }
+    const after = g.getImageData(0, 0, W, H);
+    for (let i = 3; i < after.data.length; i += 4) after.data[i] = D[i];
+    g.putImageData(after, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = country ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
 }
 
 export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
@@ -193,9 +287,9 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
 
   const matOpts = { roughness: 0.95, metalness: 0, side, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 };
   if (townIdx.length) {
-    const asphalt = makeClassicAsphalt();
+    const asphalt = makeCoastAsphalt({ widthM: width, lenM: 6 });
     const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT, 0, 1, 6, townIdx);
-    const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.92, metalness: 0, side, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 }));
+    const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.96, metalness: 0, side, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
     const vergeMat = new THREE.MeshStandardMaterial({
       color: TOWN_VERGE_COL, roughness: 1, side,
@@ -209,7 +303,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   }
   if (countryIdx.length) {
     const OVER = 0.3;
-    const asphalt = makeAsphaltTexture(width + OVER * 2, ROAD_TILE_M);
+    const asphalt = makeCoastAsphalt({ country: true, widthM: width + OVER * 2, lenM: ROAD_TILE_M });
     const g = ribbon(pts, cum, normals, h + OVER, -h - OVER, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, countryIdx);
     const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt, ...matOpts, alphaTest: 0.5 }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
