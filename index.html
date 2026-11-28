@@ -198,7 +198,7 @@
       <p style="margin:0 0 16px;opacity:.85">Your ride is paused. You'll see your summary and can still resume afterwards.</p>
       <button id="stop-no" class="vv-b" style="background:#55606b">Keep riding</button> <button id="stop-yes" class="vv-b" style="background:#e74c3c">Stop &amp; see summary</button>
     </div></div>
-    <div id="stats" class="vv-modal" style="display:none"><div class="vv-box" style="max-width:640px;width:100%;max-height:92vh;overflow:auto">
+    <div id="stats" class="vv-modal" style="display:none"><div class="vv-box" id="stats-panel" tabindex="-1">
       <h2 style="margin:0 0 4px">Ride summary</h2><div id="stats-route" style="opacity:.7;margin-bottom:6px"></div>
       <div id="stats-body"></div>
       <div id="stats-garmin-msg" style="margin-top:12px;font-size:13px;opacity:.85"></div>
@@ -216,6 +216,53 @@
       #stop-btn:active { transform: scale(.94); }
       .vv-modal { position: fixed; inset: 0; z-index: 60; align-items: center; justify-content: center; background: rgba(10,20,30,.8); font: 15px system-ui, sans-serif; color: #fff; }
       .vv-box { margin: 12px; padding: 18px 20px; border-radius: 14px; background: #1d2b38; box-shadow: 0 8px 30px #0008; box-sizing: border-box; }
+      /* Ride summary: body is overflow:hidden, and a flex item's min-height:auto
+         otherwise grows with the video and never shows a scrollbar. */
+      #stats.vv-modal {
+        align-items: flex-start;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px))
+                 max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+        box-sizing: border-box;
+      }
+      #stats-panel {
+        width: 100%;
+        max-width: 640px;
+        margin: auto;
+        min-height: 0;
+        max-height: calc(100vh - 16px);
+        max-height: calc(100dvh - 16px);
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        outline: none;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255,255,255,.45) rgba(0,0,0,.28);
+        scrollbar-gutter: stable;
+      }
+      #stats-panel::-webkit-scrollbar { width: 10px; }
+      #stats-panel::-webkit-scrollbar-track { background: rgba(0,0,0,.28); border-radius: 8px; }
+      #stats-panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,.4); border-radius: 8px; }
+      #hl-preview video {
+        display: block;
+        width: auto;
+        max-width: 100%;
+        height: auto;
+        max-height: 46vh;
+        aspect-ratio: 16 / 9;
+        object-fit: contain;
+        margin-inline: auto;
+        border-radius: 10px;
+        background: #000;
+      }
+      @media (max-height: 520px) {
+        #stats-panel { padding: 14px 14px; }
+        #hl-preview video { max-height: 32vh; }
+      }
       .vv-b { padding: 10px 16px; margin: 4px 0; font-size: 16px; border: 0; border-radius: 8px; color: #fff; font-weight: 700; }
       .st-sec { margin: 14px 0 6px; font-weight: 700; color: #9cc9f5; }
       .st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }

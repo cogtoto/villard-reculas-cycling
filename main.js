@@ -439,7 +439,10 @@ function showStats() {
       ${card('Normalized power', np ? Math.round(np) + ' W' : '—', 'how hard it really felt')}
       ${card('Average cadence', S.cadT ? Math.round(S.cadSum / S.cadT) + ' rpm' : '—', 'pedal turns per minute')}</div>
     <div class="st-sec">Time in each power zone <span style="opacity:.6;font-weight:400">(your FTP: ${FTP_W} W)</span></div>${zones}`;
-  document.getElementById('stats').style.display = 'flex';
+  const panel = document.getElementById('stats');
+  panel.style.display = 'flex';
+  const box = document.getElementById('stats-panel');
+  if (box) { box.scrollTop = 0; box.focus({ preventScroll: true }); }
 }
 {
   const $ = (id) => document.getElementById(id), confirmBox = $('stop-confirm');
@@ -481,7 +484,7 @@ function showStats() {
     const name = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10) + '.tcx';
     try {
       // Get current version from package.json or default
-      const appVersion = '0.5.43';
+      const appVersion = '0.5.44';
       const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: appVersion }));
       if (how.startsWith('Saved to')) {
         msg.textContent = `✓ ${how} — also shared`;
@@ -495,6 +498,12 @@ function showStats() {
     }
   };
   $('stats-video').onclick = () => makeHighlight($('hl-format').value);
+  // Let the summary panel scroll: don't let the event reach the 3D canvas,
+  // but do not preventDefault (that would block the wheel/touch scroll).
+  const statsEl = $('stats');
+  const stopBubble = (e) => e.stopPropagation();
+  statsEl.addEventListener('wheel', stopBubble, { passive: true, capture: true });
+  statsEl.addEventListener('touchmove', stopBubble, { passive: true, capture: true });
 }
 
 // --- Highlight video (≤ 15 s) after the ride ---
@@ -540,8 +549,8 @@ async function makeHighlight(format = 'landscape', { download = true } = {}) {
     const base = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10) + '_highlight';
     window._hlResult = res;
     const url = URL.createObjectURL(res.blob);
-    $('hl-preview').innerHTML = `<video src="${url}" controls autoplay muted loop playsinline style="width:100%;max-height:46vh;border-radius:10px;background:#000"></video>
-      <div style="margin-top:8px;text-align:right"><a class="vv-b" style="background:#2e86de;text-decoration:none;display:inline-block" href="${url}" download="${base}.${res.ext}">⬇ Download video (${res.ext.toUpperCase()})</a>
+    $('hl-preview').innerHTML = `<video src="${url}" controls autoplay muted loop playsinline></video>
+      <div class="hl-actions" style="margin-top:8px;text-align:right"><a class="vv-b" style="background:#2e86de;text-decoration:none;display:inline-block" href="${url}" download="${base}.${res.ext}">⬇ Download video (${res.ext.toUpperCase()})</a>
       ${res.poster ? `<a class="vv-b" style="background:#8e44ad;text-decoration:none;display:inline-block" href="${URL.createObjectURL(res.poster)}" download="${base}.jpg">⬇ Photo for Garmin</a>` : ''}</div>`;
     msg.textContent = `✓ ${res.seconds} s · ${res.width}×${res.height} · ${res.ext.toUpperCase()} · rendered in ${(res.renderMs / 1000).toFixed(1)} s. `
       + 'Garmin Connect only accepts photos on activities: add the photo there, and post the video to Strava (≤ 30 s) or social media.';
@@ -556,7 +565,26 @@ async function makeHighlight(format = 'landscape', { download = true } = {}) {
     $('stats').style.visibility = '';
     window._hlActive = false;
     btn.disabled = false; btn.textContent = label;
+    if ($('hl-preview')?.childElementCount) revealHighlight();
   }
+}
+function revealHighlight() {
+  const box = document.getElementById('stats-panel') || document.getElementById('stats');
+  const target = document.getElementById('hl-preview') || document.getElementById('hl-box');
+  if (!box || !target) return;
+  box.focus({ preventScroll: true });
+  const go = () => {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
+    const actions = target.querySelector('.hl-actions');
+    if (actions) actions.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  };
+  const video = target.querySelector('video');
+  const run = () => requestAnimationFrame(() => requestAnimationFrame(go));
+  if (video) {
+    video.addEventListener('loadeddata', run, { once: true });
+    video.addEventListener('loadedmetadata', run, { once: true });
+  }
+  run();
 }
 if (localStorage.getItem('vv.debug') === '1') {
   window._veloS = S;
