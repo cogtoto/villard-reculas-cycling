@@ -8,16 +8,24 @@
 </head>
 <body>
   <h1>Velo Companion</h1>
-  <section class="card">
+  <section class="card" id="pc-card">
     <h2>PC</h2>
-    <div class="row">
-      <input id="ip" placeholder="PC IP (e.g. 192.168.1.20)" inputmode="decimal" />
-      <input id="port" placeholder="Port" inputmode="numeric" value="8787" />
+    <div id="pc-form">
+      <div class="row">
+        <input id="ip" placeholder="PC IP (e.g. 192.168.1.20)" inputmode="decimal" />
+        <input id="port" placeholder="Port" inputmode="numeric" value="8787" />
+      </div>
+      <button id="pc-btn">Connect PC</button>
+      <div class="status">PC: <span id="pc-status" class="off">disconnected</span></div>
     </div>
-    <button id="pc-btn">Connect PC</button>
-    <div class="status">PC: <span id="pc-status" class="off">disconnected</span></div>
+    <div id="pc-connected" class="connected-bar" hidden>
+      <div class="connected-line" id="pc-connected-line">PC: —</div>
+      <div class="connected-actions">
+        <button type="button" id="pc-change" class="small">Change</button>
+      </div>
+    </div>
   </section>
-  <section class="card">
+  <section class="card" id="trainer-card">
     <h2>Home trainer</h2>
     <div id="ble-connected" class="connected-bar" hidden>
       <div class="connected-line" id="ble-connected-line">Trainer: — Connected</div>
@@ -41,7 +49,7 @@
     <div class="chart-head"><span>Power · last 3 min</span><span>Zone <b id="zone">Z1</b> · FTP <input id="ftp" inputmode="numeric" /> W</span></div>
     <canvas id="chart"></canvas>
   </section>
-  <section class="card">
+  <section class="card" id="hr-card">
     <h2>Heart rate sensor (optional)</h2>
     <div id="hr-connected" class="connected-bar" hidden>
       <div class="connected-line" id="hr-connected-line">HR: — Connected</div>
@@ -65,7 +73,7 @@
       <canvas id="hr-chart" class="chart"></canvas>
     </div>
   </section>
-  <section class="card">
+  <section class="card" id="gears-card">
     <h2>Gears</h2>
     <div class="gears">
       <button id="gear-down" class="gear">−</button>

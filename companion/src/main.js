@@ -29,7 +29,13 @@ function connectPc() {
   if (ws) { ws.onclose = null; ws.close(); }
   setStatus('pc-status', `connecting to ${ip}:${port}…`, 'wait');
   try { ws = new WebSocket(`ws://${ip}:${port}`); } catch (e) { setStatus('pc-status', e.message, 'off'); return; }
-  ws.onopen = () => { setStatus('pc-status', `connected ${ip}:${port}`, 'on'); send({ type: 'hello', role: 'companion', device: navigator.userAgent.slice(0, 60) }); $('pc-btn').textContent = 'Reconnect PC'; };
+  ws.onopen = () => {
+    const detail = `connected ${ip}:${port}`;
+    setStatus('pc-status', detail, 'on');
+    send({ type: 'hello', role: 'companion', device: navigator.userAgent.slice(0, 60) });
+    $('pc-btn').textContent = 'Reconnect PC';
+    setPcCompact(true, detail);
+  };
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (Number(m.ftp) > 0) { ftp = Number(m.ftp); $('ftp').value = ftp; localStorage.setItem('vv.ftp', String(ftp)); }
@@ -44,9 +50,23 @@ function connectPc() {
     }
   };
   ws.onerror = () => log('PC socket error');
-  ws.onclose = () => { setStatus('pc-status', 'disconnected — retrying', 'off'); ws = null; if (wantPc) retry = setTimeout(connectPc, 2000); };
+  ws.onclose = () => {
+    setStatus('pc-status', 'disconnected — retrying', 'off');
+    setPcCompact(false);
+    ws = null;
+    if (wantPc) retry = setTimeout(connectPc, 2000);
+  };
 }
 $('pc-btn').onclick = connectPc;
+
+function setPcCompact(connected, detail) {
+  const card = $('pc-card');
+  $('pc-form').hidden = !!connected;
+  $('pc-connected').hidden = !connected;
+  card.classList.toggle('is-connected', !!connected);
+  if (connected && detail) $('pc-connected-line').textContent = `PC: ${detail}`;
+}
+$('pc-change').onclick = () => setPcCompact(false);
 
 // ---- FTP + power chart ----
 let ftp = Number(localStorage.getItem('vv.ftp')) || 160; // same key as velo-virtuel, default 160 W
@@ -200,9 +220,11 @@ function showTrainerConnected(name, control) {
   const label = `${name}${control ? ' (FTMS control)' : ' (power only)'}`;
   applyBleCard(trainerEls, bleCardView({ phase: 'connected', kind: 'Trainer', name: label, deviceCount: bleFound.size }));
   setStatus('ble-status', label, 'on');
+  $('trainer-card').classList.add('is-connected');
 }
 
 function showTrainerDisconnected() {
+  $('trainer-card').classList.remove('is-connected');
   applyBleCard(trainerEls, bleCardView({ phase: bleFound.size ? 'pick' : 'idle', kind: 'Trainer', deviceCount: bleFound.size }));
   setStatus('ble-status', 'disconnected', 'off');
   trainerEls.btn.disabled = false;
@@ -214,10 +236,12 @@ function showTrainerDisconnected() {
 function showHrConnected(name) {
   applyBleCard(hrEls, bleCardView({ phase: 'connected', kind: 'HR', name, deviceCount: hrFound.size }));
   setStatus('hr-status', name, 'on');
+  $('hr-card').classList.add('is-connected');
   refreshHrChartVisibility();
 }
 
 function showHrDisconnected() {
+  $('hr-card').classList.remove('is-connected');
   $('hr-bpm').textContent = '--';
   last.hr = null;
   showHrZone(null);
