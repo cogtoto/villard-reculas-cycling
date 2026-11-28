@@ -43,8 +43,10 @@ export function makeAsphaltTexture(widthM, lenM, edgeM = 0.32) {
     const side = um < widthM / 2 ? 0 : 1;
     const ragged = edgeM * (0.25 + 0.9 * pfbm(side * 50 + 3, ny(y) * 4, PY * 4, 3)) + (pnoise(side * 90 + 7, ny(y) * 40, PY * 40) - 0.5) * 0.06;
     let a = 255, r = v + 3, gg = v + 2, b = v;
-    if (de < ragged) a = 0;
-    else if (de < ragged + 0.35) { const k = 1 - (de - ragged) / 0.35; r += 12 * k; gg += 8 * k; b -= 2 * k; } // dust near the crumbly edge
+    if (edgeM > 0) {
+      if (de < ragged) a = 0;
+      else if (de < ragged + 0.35) { const k = 1 - (de - ragged) / 0.35; r += 12 * k; gg += 8 * k; b -= 2 * k; } // dust near the crumbly edge
+    }
     D[o] = r; D[o + 1] = gg; D[o + 2] = b; D[o + 3] = a;
     void vm;
   }
