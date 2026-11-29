@@ -66,6 +66,7 @@ function pushSpot(spots, spot) {
     d: spot.d,
     label: spot.label || KIND_LABEL[spot.kind] || 'Ride photo',
     x: spot.x, z: spot.z,
+    bx: spot.bx, bz: spot.bz,
     score: spot.score ?? KIND_SCORE[spot.kind] ?? 1,
   });
 }
@@ -125,11 +126,13 @@ export function collectScenicSpots({
       const q = alongOf(x, z);
       if (q.d > 120) continue;
       if (q.along < d0 + 250 || q.along > end - 150) continue;
+      let bx, bz;
+      if (l.bell) { const b = lonLatToXZ(orig, l.bell[0], l.bell[1]); bx = b[0]; bz = b[1]; }
       pushSpot(spots, {
         kind,
         d: q.along,
         label: l.name || (kind === 'church' ? 'Church' : 'Château'),
-        x, z,
+        x, z, bx, bz,
         score: KIND_SCORE[kind] * (q.d < 40 ? 1 : q.d < 80 ? 0.92 : 0.8),
       });
     }
@@ -276,45 +279,6 @@ export function pickPhotoMoments(spots, { count = PHOTO_COUNT, d0 = 0, d1 = 1000
   return keep.sort((a, b) => a.d - b.d).slice(0, count);
 }
 
-function cameraKindFor(moment, index) {
-  const k = moment.kind;
-  if (k === 'church' || k === 'chateau' || k === 'chalet') return 'landmark';
-  if (k === 'bridge' || k === 'river' || k === 'scenic') {
-    return index % 2 === 0 ? 'aerial' : 'side';
-  }
-  if (k === 'summit') return 'aerial';
-  if (k === 'sign') return 'side';
-  return 'side';
-}
-
-// Pull back and up, looking at a church / château so it is not hidden by a nearby wall.
-function landmarkPose(f, moment, groundAt) {
-  const tx = moment.x, tz = moment.z;
-  const px = f.pos.x, pz = f.pos.z, py = f.pos.y;
-  const vx = tx - px, vz = tz - pz;
-  const dist = Math.hypot(vx, vz) || 20;
-  const ux = vx / dist, uz = vz / dist;
-  const church = moment.kind === 'church';
-  const back = church ? 26 : 20;
-  const along = church ? 14 : 10;
-  const cx = tx - ux * back - f.dir.x * along;
-  const cz = tz - uz * back - f.dir.z * along;
-  let cy = py + (church ? 11 : 8);
-  if (groundAt) cy = Math.max(cy, groundAt(cx, cz) + (church ? 8 : 6));
-  return { x: cx, y: cy, z: cz, lx: tx, ly: py + (church ? 8 : 5), lz: tz, clear: church ? 8 : 5 };
-}
-
-function sideToward(f, moment) {
-  if (!f || !Number.isFinite(moment.x) || !Number.isFinite(moment.z)) {
-    return indexSide(moment._i || 0);
-  }
-  const s = f.nrm.x * (moment.x - f.pos.x) + f.nrm.z * (moment.z - f.pos.z);
-  if (Math.abs(s) < 0.4) return indexSide(moment._i || 0);
-  return s >= 0 ? 1 : -1;
-}
-
-function indexSide(i) { return i % 2 === 0 ? 1 : -1; }
-
 function frameAt(sampleTrack, track, d) {
   const s = sampleTrack(track, d);
   const a = sampleTrack(track, Math.max(0, d - 20)).pos;
@@ -323,6 +287,286 @@ function frameAt(sampleTrack, track, d) {
   const L = Math.hypot(dx, dz) || 1;
   dx /= L; dz /= L;
   return { pos: s.pos, dir: { x: dx, z: dz }, nrm: { x: -dz, z: dx }, grade: s.gradePct };
+}
+
+// Sports-photo camera: the cyclist stays clearly in frame (rule of thirds,
+// about 10–25 % of the frame height) with the landmark or vista behind or
+// beside them. No top-down aerials — a shallow 3/4 view keeps the horizon.
+const RIDER_CHEST = 1.15;
+const RIDER_HELMET = 1.55;
+const RIDER_WHEEL = 0.18;
+const TARGET_FRAC = 0.17;
+
+export function sideDrop(pos, nrm, groundAt, sign) {
+  if (!groundAt) return 0;
+  let drop = 0;
+  for (const r of [12, 25, 50, 90, 140]) {
+    const gy = groundAt(pos.x + nrm.x * sign * r, pos.z + nrm.z * sign * r);
+    if (Number.isFinite(gy)) drop = Math.max(drop, pos.y - gy);
+  }
+  return drop;
+}
+
+export function opennessAt(pos, nrm, groundAt) {
+  return Math.max(sideDrop(pos, nrm, groundAt, 1), sideDrop(pos, nrm, groundAt, -1));
+}
+
+function lookRayClear(cam, chest, groundAt) {
+  if (!groundAt) return true;
+  for (let t = 0.12; t < 0.95; t += 0.08) {
+    const x = cam.x + (chest.x - cam.x) * t;
+    const y = cam.y + (chest.y - cam.y) * t;
+    const z = cam.z + (chest.z - cam.z) * t;
+    const gy = groundAt(x, z);
+    if (Number.isFinite(gy) && gy > y - 0.45) return false;
+  }
+  return true;
+}
+
+function preferredSide(f, moment, groundAt) {
+  const n = f.nrm, p = f.pos;
+  if (Number.isFinite(moment.x) && Number.isFinite(moment.z)) {
+    const s = n.x * (moment.x - p.x) + n.z * (moment.z - p.z);
+    if (Math.abs(s) > 1) return s >= 0 ? -1 : 1; // camera opposite the landmark
+  }
+  if (groundAt) {
+    const dP = sideDrop(p, n, groundAt, 1);
+    const dN = sideDrop(p, n, groundAt, -1);
+    if (dP > dN + 2) return -1; // look toward the drop (valley)
+    if (dN > dP + 2) return 1;
+  }
+  return (moment._i || 0) % 2 === 0 ? 1 : -1;
+}
+
+function photoRecipes(kind) {
+  // back, lat, up — metres in the road frame. All are shallow 3/4 or side views.
+  const low34 = { back: 4.2, lat: 6.2, up: 1.8, frac: 0.18, name: 'low34' };
+  const side = { back: 3.2, lat: 8.2, up: 2.35, frac: 0.18, name: 'side' };
+  const rear34 = { back: 5.4, lat: 6.8, up: 2.45, frac: 0.17, name: 'rear34' };
+  const front34 = { back: -6.0, lat: 6.4, up: 2.25, frac: 0.17, name: 'front34' };
+  const high34 = { back: 6.2, lat: 8.0, up: 4.0, frac: 0.15, name: 'high34' };
+  const wide34 = { back: 7.2, lat: 9.2, up: 3.2, frac: 0.14, name: 'wide34' };
+  if (kind === 'river' || kind === 'bridge') return [low34, side, rear34, front34, wide34];
+  if (kind === 'summit' || kind === 'scenic') return [wide34, high34, rear34, side, front34];
+  if (kind === 'church' || kind === 'chateau' || kind === 'chalet' || kind === 'sign') {
+    return [rear34, wide34, side, front34, high34];
+  }
+  return [side, rear34, front34, high34, wide34, low34];
+}
+
+function camCandidate(f, chest, recipe, side, groundAt) {
+  const lat = side * recipe.lat;
+  const x = f.pos.x - f.dir.x * recipe.back + f.nrm.x * lat;
+  const z = f.pos.z - f.dir.z * recipe.back + f.nrm.z * lat;
+  let y = f.pos.y + recipe.up;
+  if (groundAt) y = Math.max(y, groundAt(x, z) + 1.55);
+  // Keep a shallow downward pitch: don't sit far above the rider.
+  y = Math.min(y, chest.y + 3.6);
+  if (!lookRayClear({ x, y, z }, chest, groundAt)) {
+    y = Math.max(y, (groundAt ? groundAt(x, z) : y) + 2.4);
+    if (!lookRayClear({ x, y, z }, chest, groundAt)) return null;
+  }
+  return { x, y, z, recipe, side, frac: recipe.frac };
+}
+
+function landmarkCandidates(f, chest, moment, groundAt) {
+  if (!Number.isFinite(moment.x) || !Number.isFinite(moment.z)) return [];
+  if (!['church', 'chateau', 'chalet', 'sign'].includes(moment.kind)) return [];
+  const tx = Number.isFinite(moment.bx) ? moment.bx : moment.x;
+  const tz = Number.isFinite(moment.bz) ? moment.bz : moment.z;
+  const church = moment.kind === 'church';
+  const midX = chest.x * 0.45 + tx * 0.55;
+  const midZ = chest.z * 0.45 + tz * 0.55;
+  const midY = chest.y + (church ? 5.5 : 3.2);
+  const dist = church ? 22 : moment.kind === 'sign' ? 14 : 18;
+  const ux = tx - chest.x, uz = tz - chest.z;
+  const uL = Math.hypot(ux, uz) || 1;
+  const dirs = [
+    { x: -f.dir.x * 0.75 - (ux / uL) * 0.6, z: -f.dir.z * 0.75 - (uz / uL) * 0.6, up: church ? 6.8 : 4.8 },
+    { x: -f.dir.x * 0.35 + (ux / uL) * 0.9, z: -f.dir.z * 0.35 + (uz / uL) * 0.9, up: church ? 6.2 : 4.4 },
+    { x: f.dir.x * 0.25 - (ux / uL) * 0.85, z: f.dir.z * 0.25 - (uz / uL) * 0.85, up: 5.6 },
+    { x: -f.dir.x * 0.9, z: -f.dir.z * 0.9, up: 5.2 },
+    { x: f.nrm.x, z: f.nrm.z, up: church ? 6.4 : 4.6 },
+    { x: -f.nrm.x, z: -f.nrm.z, up: church ? 6.4 : 4.6 },
+  ];
+  const out = [];
+  for (const d of dirs) {
+    const L = Math.hypot(d.x, d.z) || 1;
+    const x = midX + d.x / L * dist;
+    const z = midZ + d.z / L * dist;
+    let y = chest.y + d.up;
+    if (groundAt) y = Math.max(y, groundAt(x, z) + 2.0);
+    const cam = { x, y, z };
+    if (!lookRayClear(cam, chest, groundAt) && !lookRayClear(cam, { x: tx, y: midY, z: tz }, groundAt)) continue;
+    out.push({
+      x, y, z,
+      recipe: { name: 'landmark', back: 0, lat: 0, up: d.up },
+      side: 1,
+      frac: church ? 0.13 : 0.15,
+      look: { x: midX, y: midY, z: midZ },
+    });
+  }
+  return out;
+}
+
+function landmarkBonus(camera, moment, riderY, W, H) {
+  if (!Number.isFinite(moment?.x) || !Number.isFinite(moment?.z)) return 0;
+  const roadY = riderY - RIDER_CHEST;
+  const heights = moment.kind === 'church' ? [3, 7, 11, 15] : moment.kind === 'sign' ? [0.8, 2.2, 3.4] : [2, 5, 8];
+  let vis = 0;
+  for (const h of heights) {
+    const n = projectWorld(camera, moment.x, roadY + h, moment.z);
+    if (!n || n.z > 0) continue;
+    const sx = (n.x * 0.5 + 0.5) * W, sy = (-n.y * 0.5 + 0.5) * H;
+    if (sx > W * 0.06 && sx < W * 0.94 && sy > H * 0.04 && sy < H * 0.90) vis++;
+  }
+  if (moment.kind === 'church') {
+    const spx = Number.isFinite(moment.bx) ? moment.bx : moment.x;
+    const spz = Number.isFinite(moment.bz) ? moment.bz : moment.z;
+    const spire = projectWorld(camera, spx, roadY + 16, spz);
+    if (!spire || spire.z > 0) return -2.6;
+    const sx = (spire.x * 0.5 + 0.5) * W, sy = (-spire.y * 0.5 + 0.5) * H;
+    // The spire must sit clearly in the frame, not cropped at the top or in a corner.
+    if (sx < W * 0.14 || sx > W * 0.86 || sy < H * 0.10 || sy > H * 0.52) return -2.5;
+    return 2.0;
+  }
+  if (moment.kind === 'chateau') {
+    if (vis === 0) return -2.3;
+    return 0.7 + vis * 0.45;
+  }
+  if (moment.kind === 'sign') return vis ? 0.6 : -0.9;
+  return vis ? 0.35 : 0;
+}
+
+function setPhotoCamera(camera, cam, chest, ndcX, ndcY) {
+  const dx = chest.x - cam.x, dy = chest.y - cam.y, dz = chest.z - cam.z;
+  const dist = Math.hypot(dx, dy, dz) || 1;
+  const fx = dx / dist, fy = dy / dist, fz = dz / dist;
+  let rx = fy * 0 - fz * 1, ry = fz * 0 - fx * 0, rz = fx * 1 - fy * 0;
+  const rL = Math.hypot(rx, ry, rz) || 1;
+  rx /= rL; ry /= rL; rz /= rL;
+  const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+  const fovY = (camera.fov || 55) * Math.PI / 180;
+  const aspect = camera.aspect || 16 / 9;
+  const fovX = 2 * Math.atan(Math.tan(fovY / 2) * aspect);
+  const offR = ndcX * dist * Math.tan(fovX / 2);
+  const offU = ndcY * dist * Math.tan(fovY / 2);
+  camera.position.set(cam.x, cam.y, cam.z);
+  camera.lookAt(
+    chest.x - rx * offR - ux * offU,
+    chest.y - ry * offR - uy * offU,
+    chest.z - rz * offR - uz * offU,
+  );
+  camera.updateMatrixWorld(true);
+}
+
+function pullToFrac(cam, chest, camera, frac) {
+  const fovY = (camera.fov || 55) * Math.PI / 180;
+  const want = 1.85 / (Math.max(0.1, frac) * 2 * Math.tan(fovY / 2));
+  const dx = cam.x - chest.x, dy = cam.y - chest.y, dz = cam.z - chest.z;
+  const dist = Math.hypot(dx, dy, dz) || 1;
+  const s = want / dist;
+  return { x: chest.x + dx * s, y: chest.y + dy * s, z: chest.z + dz * s, recipe: cam.recipe, side: cam.side, frac };
+}
+
+function projectWorld(camera, x, y, z) {
+  camera.updateMatrixWorld(true);
+  const e = camera.matrixWorldInverse.elements;
+  const cx = e[0] * x + e[4] * y + e[8] * z + e[12];
+  const cy = e[1] * x + e[5] * y + e[9] * z + e[13];
+  const cz = e[2] * x + e[6] * y + e[10] * z + e[14];
+  const p = camera.projectionMatrix.elements;
+  const clipx = p[0] * cx + p[4] * cy + p[8] * cz + p[12];
+  const clipy = p[1] * cx + p[5] * cy + p[9] * cz + p[13];
+  const clipw = p[3] * cx + p[7] * cy + p[11] * cz + p[15];
+  if (Math.abs(clipw) < 1e-6) return null;
+  return { x: clipx / clipw, y: clipy / clipw, z: cz };
+}
+
+function riderScreenBox(camera, rider, W, H) {
+  if (!rider) return null;
+  rider.updateWorldMatrix(true, true);
+  const locals = [
+    [0, RIDER_WHEEL, 0.5], [0, RIDER_WHEEL, -0.5],
+    [0, RIDER_CHEST, 0.05], [0, RIDER_HELMET, 0.25],
+    [0.12, 1.05, 0], [-0.12, 1.05, 0], [0, 0.55, 0],
+  ];
+  const m = rider.matrixWorld.elements;
+  const xf = (x, y, z) => ([
+    m[0] * x + m[4] * y + m[8] * z + m[12],
+    m[1] * x + m[5] * y + m[9] * z + m[13],
+    m[2] * x + m[6] * y + m[10] * z + m[14],
+  ]);
+  let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9, vis = 0;
+  for (const l of locals) {
+    const [wx, wy, wz] = xf(l[0], l[1], l[2]);
+    const n = projectWorld(camera, wx, wy, wz);
+    if (!n || n.z > 0) continue; // behind the camera (Three.js camera looks down -Z)
+    const sx = (n.x * 0.5 + 0.5) * W;
+    const sy = (-n.y * 0.5 + 0.5) * H;
+    minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+    minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+    vis++;
+  }
+  if (vis < 3) return null;
+  return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY), vis };
+}
+
+function scoreFrame(camera, canvas, box, moment, riderY) {
+  if (!canvas) return -10;
+  const W = canvas.width, H = canvas.height;
+  if (!box) return -8;
+  const frac = box.h / H;
+  const cx = (box.x + box.w / 2) / W, cy = (box.y + box.h / 2) / H;
+  if (frac < 0.095 || frac > 0.38) return -5;
+  if (cx < 0.05 || cx > 0.95 || cy < 0.12 || cy > 0.92) return -4;
+  let score = 0;
+  score += 1.6 * (1 - Math.min(1, Math.abs(frac - TARGET_FRAC) / 0.11));
+  const third = Math.min(Math.abs(cx - 0.33), Math.abs(cx - 0.67));
+  score += 1.1 * (1 - Math.min(1, third / 0.30));
+  score += 0.8 * (1 - Math.min(1, Math.abs(cy - 0.62) / 0.28));
+  const g = canvas.getContext('2d');
+  let data;
+  try { data = g.getImageData(0, 0, W, H).data; } catch { return score; }
+  const step = 8;
+  let sky = 0, green = 0, n = 0, skyTop = 0, nTop = 0;
+  for (let y = 0; y < H; y += step) {
+    for (let x = 0; x < W; x += step) {
+      const i = (y * W + x) * 4;
+      const r = data[i], gv = data[i + 1], b = data[i + 2];
+      n++;
+      const isSky = b > 115 && b > r + 22 && b >= gv - 12;
+      const isGreen = gv > r + 16 && gv > b + 16 && gv > 65;
+      if (isSky) sky++;
+      if (isGreen) green++;
+      if (y < H * 0.42) { nTop++; if (isSky) skyTop++; }
+    }
+  }
+  const skyF = sky / n, greenF = green / n, skyTopF = nTop ? skyTop / nTop : 0;
+  if (skyF < 0.035 && skyTopF < 0.07) score -= 1.8; // no horizon
+  else score += Math.min(1.3, skyF * 3.2 + skyTopF * 0.6);
+  if (greenF > 0.70 && skyF < 0.08) score -= 2.4; // grassy wall
+  if (frac >= 0.10 && frac <= 0.25) score += 0.6;
+  if (camera && moment && Number.isFinite(riderY)) {
+    score += landmarkBonus(camera, moment, riderY, W, H);
+  }
+  return score;
+}
+
+function followSky(camera) {
+  if (window._skyDome) window._skyDome.position.copy(camera.position);
+  if (window._skyClouds) {
+    for (const cl of window._skyClouds) {
+      if (cl.userData.offset) {
+        cl.position.set(
+          camera.position.x + cl.userData.offset.x,
+          camera.position.y + cl.userData.offset.y,
+          camera.position.z + cl.userData.offset.z,
+        );
+      }
+    }
+  }
+  if (window._coastUpdaters) for (const fn of window._coastUpdaters) fn(camera);
 }
 
 function hideHud(on) {
@@ -352,7 +596,8 @@ export function createRidePhotos({
   sampleTrack,
   getTrack,
   getGroundAt,
-  shotPose,
+  getRider,
+  getRiderModel,
   onChange = () => {},
 } = {}) {
   let moments = [];
@@ -378,6 +623,26 @@ export function createRidePhotos({
     onChange(photos);
   }
 
+  function refineMids(list, track, d0, d1) {
+    const groundAt = getGroundAt?.();
+    if (!groundAt || !track) return list;
+    const taken = list.filter((m) => m.kind !== 'mid').map((m) => m.d);
+    return list.map((m) => {
+      if (m.kind !== 'mid') return m;
+      const span = Math.max(1, d1 - d0);
+      const lo = Math.max(d0 + 600, m.d - Math.min(900, span * 0.12));
+      const hi = Math.min(d1 - 400, m.d + Math.min(900, span * 0.12));
+      let best = m, bestOpen = -1;
+      for (let d = lo; d <= hi; d += 40) {
+        if (taken.some((t) => Math.abs(t - d) < 700)) continue;
+        const f = frameAt(sampleTrack, track, d);
+        const open = opennessAt(f.pos, f.nrm, groundAt);
+        if (open > bestOpen) { bestOpen = open; best = { ...m, d, x: f.pos.x, z: f.pos.z, label: `Km ${(d / 1000).toFixed(1)}` }; }
+      }
+      return best;
+    });
+  }
+
   function plan(src) {
     const track = src.track || getTrack?.();
     if (!track) return moments;
@@ -386,46 +651,97 @@ export function createRidePhotos({
     const d1 = src.d1 ?? track.length;
     const spots = collectScenicSpots({ ...src, track, d0, d1 });
     moments = pickPhotoMoments(spots, { count: PHOTO_COUNT, d0, d1, fallback: true });
+    moments = refineMids(moments, track, d0, d1);
     moments.forEach((m, i) => { m._i = i; });
     planned = true;
     resetCaptures();
     return moments;
   }
 
-  function applyPose(moment) {
-    const track = getTrack?.();
-    if (!track || !shotPose || !camera) return false;
-    const d = moment.d;
-    const f = frameAt(sampleTrack, track, d);
-    const kind = cameraKindFor(moment, moment._i ?? 0);
-    const groundAt = getGroundAt?.();
-    const side = sideToward(f, moment);
-    const pose = (kind === 'landmark' && Number.isFinite(moment.x) && Number.isFinite(moment.z))
-      ? landmarkPose(f, moment, groundAt)
-      : shotPose(kind === 'landmark' ? 'side' : kind, f, 0.45, side, {});
-    if (!pose) return false;
-    let { x, y, z, lx, ly, lz, clear } = pose;
-    if (groundAt) y = Math.max(y, groundAt(x, z) + (clear || 1.6));
-    camera.position.set(x, y, z);
-    camera.lookAt(lx, ly, lz);
-    if ((kind === 'aerial' || kind === 'landmark') && camera.fov < 58) {
-      camera.fov = 58;
-      camera.updateProjectionMatrix();
+  function chestOf(rider, f) {
+    if (rider) return { x: rider.position.x, y: rider.position.y + RIDER_CHEST, z: rider.position.z };
+    return { x: f.pos.x, y: f.pos.y + 1.5, z: f.pos.z };
+  }
+
+  function ndcFor(moment, side) {
+    // Put the rider on a third, leaving the other side for the landmark or the vista.
+    if (Number.isFinite(moment.x) && Number.isFinite(moment.z) && getTrack) {
+      // landmark in world: if it will fall to the right, put the rider on the left
+      return { x: -0.30 * Math.sign(side || 1), y: -0.12 };
     }
-    if (window._skyDome) window._skyDome.position.copy(camera.position);
-    if (window._skyClouds) {
-      for (const cl of window._skyClouds) {
-        if (cl.userData.offset) {
-          cl.position.set(
-            camera.position.x + cl.userData.offset.x,
-            camera.position.y + cl.userData.offset.y,
-            camera.position.z + cl.userData.offset.z,
-          );
-        }
+    return { x: -0.28 * Math.sign(side || 1), y: -0.12 };
+  }
+
+  function revealRider() {
+    const rider = getRider?.();
+    const model = getRiderModel?.();
+    const roots = [rider, model?.group, model].filter(Boolean);
+    const restored = [];
+    const seen = new Set();
+    for (const root of roots) {
+      if (seen.has(root)) continue;
+      const stack = [root];
+      while (stack.length) {
+        const o = stack.pop();
+        if (!o || seen.has(o)) continue;
+        seen.add(o);
+        restored.push({ o, vis: o.visible, cull: o.frustumCulled });
+        o.visible = true;
+        if ('frustumCulled' in o) o.frustumCulled = false;
+        if (o.children) for (const c of o.children) stack.push(c);
       }
     }
-    if (window._coastUpdaters) for (const fn of window._coastUpdaters) fn(camera);
-    return true;
+    return () => {
+      for (const r of restored) {
+        r.o.visible = r.vis;
+        if ('frustumCulled' in r.o) r.o.frustumCulled = r.cull;
+      }
+    };
+  }
+
+  function placeRiderAt(d) {
+    const track = getTrack?.();
+    const rider = getRider?.();
+    if (!track || !rider) return null;
+    const f = frameAt(sampleTrack, track, d);
+    const groundAt = getGroundAt?.();
+    let roadY = f.pos.y;
+    if (groundAt) {
+      const nx = -f.dir.z * 2, nz = f.dir.x * 2;
+      roadY = Math.max(f.pos.y, groundAt(f.pos.x, f.pos.z), groundAt(f.pos.x + nx, f.pos.z + nz), groundAt(f.pos.x - nx, f.pos.z - nz));
+    }
+    const prev = { x: rider.position.x, y: rider.position.y, z: rider.position.z, rotY: rider.rotation.y };
+    rider.position.set(f.pos.x, roadY + 0.42, f.pos.z);
+    rider.rotation.y = Math.atan2(f.dir.x, f.dir.z);
+    rider.updateWorldMatrix(true, true);
+    const model = getRiderModel?.();
+    if (model?.update) model.update(1 / 24, 85, 8);
+    return { f, prev };
+  }
+
+  function restoreRider(prev) {
+    const rider = getRider?.();
+    if (!rider || !prev) return;
+    rider.position.set(prev.x, prev.y, prev.z);
+    rider.rotation.y = prev.rotY;
+    rider.updateWorldMatrix(true, true);
+  }
+
+  function applyCandidate(cand, chest, ndc) {
+    if (camera.fov !== 55) { camera.fov = 55; camera.updateProjectionMatrix(); }
+    const groundAt = getGroundAt?.();
+    let pulled = cand;
+    if (!cand.look) pulled = pullToFrac(cand, chest, camera, cand.frac || TARGET_FRAC);
+    if (groundAt) pulled = { ...pulled, y: Math.max(pulled.y, groundAt(pulled.x, pulled.z) + 1.5) };
+    if (cand.look) {
+      camera.position.set(pulled.x, pulled.y, pulled.z);
+      camera.lookAt(cand.look.x, cand.look.y, cand.look.z);
+      camera.updateMatrixWorld(true);
+    } else {
+      setPhotoCamera(camera, pulled, chest, ndc.x, ndc.y);
+    }
+    followSky(camera);
+    return pulled;
   }
 
   function snapshotCanvas() {
@@ -460,6 +776,42 @@ export function createRidePhotos({
     }
   }
 
+  function candidatesAt(moment, f, chest) {
+    const groundAt = getGroundAt?.();
+    const pref = preferredSide(f, moment, groundAt);
+    const out = [];
+    for (const c of landmarkCandidates(f, chest, moment, groundAt)) out.push(c);
+    for (const side of [pref, -pref]) {
+      for (const rec of photoRecipes(moment.kind)) {
+        const c = camCandidate(f, chest, rec, side, groundAt);
+        if (c) out.push(c);
+      }
+    }
+    return out;
+  }
+
+  function tryPoses(moment, f, chest) {
+    const ndcBase = ndcFor(moment, 1);
+    const cands = candidatesAt(moment, f, chest);
+    let best = null;
+    for (const c of cands) {
+      const ndc = { x: ndcBase.x * Math.sign(c.side || 1) * Math.sign(ndcBase.x || 1) || -0.28 * Math.sign(c.side || 1), y: ndcBase.y };
+      // simpler: rider on the third opposite the camera side, so the vista/landmark has room
+      ndc.x = -0.30 * Math.sign(c.side || 1);
+      applyCandidate(c, chest, ndc);
+      renderer.render(scene, camera);
+      const canvas = snapshotCanvas();
+      if (!canvas) continue;
+      const box = riderScreenBox(camera, getRider?.(), canvas.width, canvas.height);
+      const score = scoreFrame(camera, canvas, box, moment, chest.y);
+      if (!best || score > best.score) best = { canvas, score, box, recipe: c.recipe?.name, side: c.side };
+      const fracOk = box && box.h / canvas.height >= 0.10 && box.h / canvas.height <= 0.25;
+      const landmarkKind = ['church', 'chateau', 'chalet'].includes(moment.kind);
+      if (fracOk && score >= (landmarkKind ? 3.8 : 2.6)) break;
+    }
+    return best;
+  }
+
   function capture(moment) {
     const slot = photos[moment._i];
     if (!slot || slot.status === 'ready' || slot.status === 'shot' || capturing) return false;
@@ -469,23 +821,76 @@ export function createRidePhotos({
     const oldPos = cam.position.clone();
     const oldQuat = cam.quaternion.clone();
     const oldFov = cam.fov;
+    const hideRestore = revealRider();
     hideHud(true);
+    const placed = placeRiderAt(moment.d);
     try {
-      if (!applyPose(moment)) throw new Error('no pose');
-      renderer.render(scene, camera);
-      const canvas = snapshotCanvas();
+      if (!placed) throw new Error('no rider');
+      const chest = chestOf(getRider?.(), placed.f);
+      let best = tryPoses(moment, placed.f, chest);
+      // Churches: a few metres along the road often reveals the spire instead of a side wall.
+      if (['church', 'chateau'].includes(moment.kind) && (!best || best.score < 3.8)) {
+        const track = getTrack?.();
+        const length = track?.length || moment.d;
+        for (const dd of [-18, 18, -36, 36, -55, 55]) {
+          const d2 = moment.d + dd;
+          if (d2 < 200 || d2 > length - 80) continue;
+          restoreRider(placed.prev);
+          const alt = placeRiderAt(d2);
+          if (!alt) continue;
+          const ch = chestOf(getRider?.(), alt.f);
+          const trial = tryPoses({ ...moment, d: d2, x: moment.x, z: moment.z }, alt.f, ch);
+          if (trial && (!best || trial.score > best.score)) {
+            best = trial;
+            moment = { ...moment, d: d2 };
+          }
+          restoreRider(alt.prev);
+          if (best && best.score >= 3.8 && best.box && best.box.h / best.canvas.height >= 0.10) break;
+        }
+        placeRiderAt(moment.d);
+      }
+      // If the view is a grassy wall or the rider is missing, try a more open nearby stretch.
+      if (!best || best.score < 1.2) {
+        const track = getTrack?.();
+        const length = track?.length || moment.d;
+        for (const dd of [-220, 220, -420, 420, -650, 650]) {
+          const d2 = moment.d + dd;
+          if (d2 < 400 || d2 > length - 150) continue;
+          restoreRider(placed.prev);
+          const alt = placeRiderAt(d2);
+          if (!alt) continue;
+          const ch = chestOf(getRider?.(), alt.f);
+          const trial = tryPoses({ ...moment, d: d2, x: alt.f.pos.x, z: alt.f.pos.z }, alt.f, ch);
+          if (trial && (!best || trial.score > best.score)) {
+            best = trial;
+            moment = { ...moment, d: d2 };
+          }
+          restoreRider(alt.prev);
+          placeRiderAt(moment.d); // keep the winning distance for the encoded frame (already on canvas)
+          if (best && best.score >= 2.4) break;
+        }
+      }
+      // Re-apply the winning canvas: it is already the last best snapshot we kept.
+      restoreRider(placed.prev);
       cam.position.copy(oldPos);
       cam.quaternion.copy(oldQuat);
       if (cam.fov !== oldFov) { cam.fov = oldFov; cam.updateProjectionMatrix(); }
-      if (window._skyDome) window._skyDome.position.copy(cam.position);
+      followSky(cam);
       renderer.render(scene, camera);
-      if (!canvas) throw new Error('empty canvas');
+      if (!best || !best.canvas) throw new Error('empty canvas');
+      if (best.score < 0 && !(best.box && best.box.h / best.canvas.height >= 0.08)) {
+        throw new Error('rider not in frame');
+      }
+      console.log('ride photo', slot.kind, 'score', (best.score).toFixed(2), best.recipe, 'side', best.side, 'frac', best.box ? (best.box.h / best.canvas.height).toFixed(3) : 'no-box');
       slot.status = 'shot';
-      encode(canvas, slot);
+      slot.label = moment.label || slot.label;
+      slot.d = moment.d;
+      encode(best.canvas, slot);
       return true;
     } catch (e) {
       console.warn('ride photo', e);
       slot.status = 'failed';
+      restoreRider(placed && placed.prev);
       cam.position.copy(oldPos);
       cam.quaternion.copy(oldQuat);
       if (cam.fov !== oldFov) { cam.fov = oldFov; cam.updateProjectionMatrix(); }
@@ -494,6 +899,7 @@ export function createRidePhotos({
       return false;
     } finally {
       hideHud(false);
+      hideRestore();
       capturing = false;
     }
   }
@@ -525,7 +931,6 @@ export function createRidePhotos({
     }
   }
 
-  // Test / debug: teleport-level capture at a planned moment (after a few settle ticks).
   function captureNow(index) {
     const m = moments[index];
     if (!m) return false;

@@ -29,7 +29,7 @@ import { startERGMode, stopERGMode, updateTargetPower, adjustTargetPower, isERGA
 import { getCoachingMessage, getRampTestMessage, shouldShowMessage, resetCoachingTimer } from './coaching.js';
 import { placeVillageSigns, checkSignProximity, resetSignAnnouncements } from './village-signs.js';
 import { graphicsSettings, fpsCounter } from './graphics-settings.js';
-import { createRideCameras, loadRideCameraPref, saveRideCameraPref, shotPose } from './ride-cameras.js';
+import { createRideCameras, loadRideCameraPref, saveRideCameraPref } from './ride-cameras.js';
 import { createRidePhotos, renderPhotoThumbs } from './ride-photos.js';
 import { setupLighting } from './sky-system.js';
 import { RealTerrainSystem } from './real-terrain.js';
@@ -326,7 +326,8 @@ const ridePhotos = createRidePhotos({
   renderer, scene, camera, sampleTrack,
   getTrack: () => track,
   getGroundAt: () => groundAt,
-  shotPose,
+  getRider: () => rider,
+  getRiderModel: () => riderModel,
   onChange: (photos) => renderPhotoThumbs(document.getElementById('ride-photos'), photos),
 });
 window.veloRidePhotos = ridePhotos;
