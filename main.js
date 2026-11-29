@@ -17,6 +17,7 @@ import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE
 import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNormandyCows, addNormandyHouses, NORMANDY_ZONE_COLORS } from './normandy.js';
 import { addNormandyChurches } from './normandy-churches.js';
 import { addNormandyWorld } from './normandy-world.js';
+import { addMareGirouette, createIntro } from './normandy-maregirouette.js';
 import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
@@ -71,6 +72,8 @@ const ROUTES = {
       // Toon world: villages from the real village list, farms, props (baked per tile)
       let villages = [];
       try { villages = await (await fetch('/normandy-villages.json')).json(); } catch (e) { console.warn('villages', e); }
+      if (progress) await progress('La Mare-Girouette…', 0.55);
+      addMareGirouette(scene, track, terrain); // the start house + garden (reserves its plot first)
       if (progress) await progress('Villages and farms…', 0.6);
       const w = addNormandyWorld(scene, track, terrain, villages);
       console.log('Toon world:', JSON.stringify(w.stats));
@@ -268,7 +271,7 @@ scene.fog = new THREE.Fog(SKY, 150, 1800);
 
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 1, 8000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-if (localStorage.getItem('vv.debug') === '1') window.veloRenderer = renderer; // debug / audit hook
+if (localStorage.getItem('vv.debug') === '1') { window.veloRenderer = renderer; window.veloCamera = camera; } // debug / audit hook
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
@@ -280,6 +283,7 @@ graphicsSettings.applyToRenderer(renderer);
 let sun = null, sunDirection = null;
 let seaMat = null;
 let frameNo = 0;
+let homeIntro = null; // Mare-Girouette intro flyover (Normandy): ride logic waits until it ends
 let groundAt = null; // hauteur du terrain (anti-caméra dans la pente)
 let routeTerrain = null; // terrain de la route (classAt pour les vues mer de la vidéo)
 let updateMinimap = null;
@@ -391,6 +395,7 @@ if (bleBtn) bleBtn.onclick = async () => {
 // --- Statistiques de sortie + bouton Stop ---
 const S = { elapsed: 0, moving: 0, dist: 0, maxV: 0, gain: 0, loss: 0, lastY: null, wSum: 0, wMax: 0, w30: [], np4: 0, npN: 0, npAcc: 0, npT: 0,
   cadSum: 0, cadT: 0, t0: 0, nextSample: 0, samples: [], zones: new Array(POWER_ZONES.length).fill(0), gearSum: 0, gearMin: Infinity, gearMax: -Infinity, shifts: 0 };
+const S_INIT = structuredClone(S); // to restart the stats cleanly after the start-house intro
 function recordStats(dt, here) {
   S.elapsed += dt;
   const v = physV, w = state.watts || 0;
@@ -729,9 +734,9 @@ function tick() {
     
     // Physique : P = air + roulement + gravité, sur la pente réelle du GPX (inertie incluse)
     const here = sampleTrack(track, distanceM);
-    physV = stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y);
+    physV = homeIntro ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y);
     hud.speed.textContent = (physV * 3.6).toFixed(1);
-    if (rideStarted) {
+    if (rideStarted && !homeIntro) {
       // Initialize ride start time on first frame after scene loads
       if (rideStartTime === 0) {
         rideStartTime = performance.now();
@@ -747,7 +752,7 @@ function tick() {
       hud.rideTime.textContent = '00:00';
     }
     const now = performance.now();
-    if (now - lastSent > 1000) { sensors.sendRoute(here.gradePct, here.pos.y); routeGrade = here.gradePct; pushTrainer(); lastSent = now; }
+    if (!homeIntro && now - lastSent > 1000) { sensors.sendRoute(here.gradePct, here.pos.y); routeGrade = here.gradePct; pushTrainer(); lastSent = now; }
     if (distanceM >= track.length) {
       if (ROUTES[selectedRoute].loop === false) {
         if (!arrivedFinish) {
@@ -769,7 +774,7 @@ function tick() {
     if (updateMinimap) updateMinimap(pos, dir);
     
     // Check for village signs
-    if (villageSigns.length > 0) {
+    if (villageSigns.length > 0 && !homeIntro) {
       const signCheck = checkSignProximity(pos, villageSigns, distanceM);
       if (signCheck.shouldShow) {
         showCoachingMessage(signCheck.message, false);
@@ -797,6 +802,7 @@ function tick() {
     }
     camera.position.copy(camPos);
     camera.lookAt(ahead.x, ahead.y + 1, ahead.z);
+    if (homeIntro) homeIntro.update(dt);
     if (window._cameraOverride) {
       const o = window._cameraOverride;
       camera.position.set(o.x, o.y, o.z);
@@ -1035,8 +1041,8 @@ function loadRoute() {
       const s = sampleTrack(track, 0);
       camPos.set(s.pos.x - s.dir.x * 9, s.pos.y + 4, s.pos.z - s.dir.z * 9);
       
-      // Start workout if selected
-      if (currentWorkout) {
+      // Start workout if selected (after the start-house intro when there is one)
+      const startWorkout = () => { if (currentWorkout) {
         console.log('Starting workout:', currentWorkout.name);
         workoutStartTime = performance.now();
         resetCoachingTimer(); // Initialize coaching message timing
@@ -1048,7 +1054,16 @@ function loadRoute() {
           }
         });
         drawWorkoutProfileStatic();
-      }
+      } };
+      if (terrain.home && !window._noIntro) {
+        // nothing of the ride counts before the intro ends (the frames rendered while loading included)
+        const resetRide = () => { rideStartTime = 0; distanceM = 0; physV = 0; Object.assign(S, structuredClone(S_INIT)); S.t0 = Date.now(); };
+        resetRide();
+        homeIntro = createIntro({ home: terrain.home, track, camera, sampleTrack, groundAt, duration: 15, keep: renderer.domElement,
+          onDone: () => { homeIntro = null; resetRide(); startWorkout(); } });
+        window.veloIntro = homeIntro; // debug hook (screenshots): .paused / .t / .skip()
+        window.veloHome = terrain.home;
+      } else startWorkout();
     })
     .catch((e) => { console.error('GPX', e); closeLoadProgress(); hud.source.textContent = 'GPX not found'; });
 }
