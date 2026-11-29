@@ -4,6 +4,7 @@
 // few draw calls, outlines only near the camera).
 import * as THREE from 'three';
 import { toonMat, makeOutline } from './normandy-toon.js';
+import { placeIGNBuildings, addLanes, addIGNLandmarks, addParkedCars } from './normandy-ign-build.js';
 
 let seed = 4242;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -110,7 +111,7 @@ export class Baker {
     this.tris += p.length / 9;
   }
   build(scene, mat, opts = {}) {
-    const KIND = opts.kinds || { big: { far: 2200, shadow: true, outline: true }, small: { far: 520, shadow: false, outline: true }, tiny: { far: 260, shadow: false, outline: false } };
+    const KIND = opts.kinds || { big: { far: 2200, shadow: true, outline: true }, det: { far: 430, shadow: false, outline: false }, small: { far: 520, shadow: false, outline: true }, tiny: { far: 260, shadow: false, outline: false } };
     const chunks = [];
     for (const t of this.tiles.values()) for (const [kind, a] of Object.entries(t)) {
       if (!a.p.length) continue;
@@ -120,7 +121,7 @@ export class Baker {
       g.setAttribute('color', new THREE.Float32BufferAttribute(a.c, 3));
       g.setAttribute('outlineDir', new THREE.Float32BufferAttribute(a.d, 3));
       g.computeBoundingSphere();
-      const mesh = new THREE.Mesh(g, mat), cfg = KIND[kind];
+      const mesh = new THREE.Mesh(g, mat), cfg = KIND[kind]; mesh.name = (opts.name || 'world') + '-' + kind;
       mesh.castShadow = cfg.shadow; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
       scene.add(mesh);
       const ch = { mesh, far: cfg.far, center: g.boundingSphere.center, radius: g.boundingSphere.radius, ol: null };
@@ -274,7 +275,24 @@ function buildProps() {
 }
 
 // ---------- world ----------
-export function addNormandyWorld(scene, track, terrain, villagesData = []) {
+// spatial hash of circles (houses / reserved plots) so 'is this spot free' stays cheap with ~3000 real buildings
+class CircleGrid {
+  constructor(cell = 48) { this.cell = cell; this.m = new Map(); this.all = []; }
+  add(h) {
+    const c = this.cell, r = h.r || 0; this.all.push(h);
+    for (let i = Math.floor((h.x - r) / c); i <= Math.floor((h.x + r) / c); i++) for (let j = Math.floor((h.z - r) / c); j <= Math.floor((h.z + r) / c); j++) { const k = i * 100003 + j; let l = this.m.get(k); if (!l) this.m.set(k, l = []); l.push(h); }
+  }
+  hit(x, z, r) {
+    const c = this.cell;
+    for (let i = Math.floor((x - r) / c); i <= Math.floor((x + r) / c); i++) for (let j = Math.floor((z - r) / c); j <= Math.floor((z + r) / c); j++) {
+      const l = this.m.get(i * 100003 + j); if (!l) continue;
+      for (const h of l) if (Math.hypot(h.x - x, h.z - z) < (h.r || 0) + r) return true;
+    }
+    return false;
+  }
+}
+
+export function addNormandyWorld(scene, track, terrain, villagesData = [], ign = null) {
   buildProps();
   const { pts, cum, length } = track;
   const along = (d) => {
@@ -286,14 +304,21 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
     return { x: A.x + (Bp.x - A.x) * t, z: A.z + (Bp.z - A.z) * t, tx, tz, nx: -tz, nz: tx };
   };
   const bake = new Baker(600), houses = (terrain.reserved || []).map((r) => ({ ...r, type: 'reserved' })), stats = { buildings: 0, props: {} };
+  const grid = new CircleGrid(); for (const h of houses) grid.add(h);
   const count = (k) => { stats.props[k] = (stats.props[k] || 0) + 1; };
-  const free = (x, z, r) => !houses.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + r);
+  const free = (x, z, r) => !grid.hit(x, z, r);
+  const addHouse = (h) => { houses.push(h); grid.add(h); };
+  terrain.nearHouse = (x, z, pad = 2) => grid.hit(x, z, pad);
+  // real side lanes first (buildings, fences, trees keep off them)
+  const lanes = ign && ign.lanes ? addLanes(scene, ign, terrain) : null;
+  if (lanes) { stats.lanes = lanes.stats; terrain.onLane = lanes.hit; }
+  const blocked = (x, z) => (terrain.wet && terrain.wet(x, z, 0.6)) || (lanes && lanes.hit(x, z, 0.3));
   const ground = (x, z, w, d, rot) => {
     let y = Infinity; const c = Math.cos(rot), s = Math.sin(rot);
     for (const [lx, lz] of [[0, 0], [w / 2, d / 2], [-w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]]) y = Math.min(y, terrain.heightAt(x + lx * c + lz * s, z - lx * s + lz * c));
     return y;
   };
-  const prop = (b, x, z, rot, kind, name, s = 1, dy = 0) => { bake.add(b, x, terrain.heightAt(x, z) - 0.05 + dy, z, rot, kind, s); count(name); };
+  const prop = (b, x, z, rot, kind, name, s = 1, dy = 0) => { if (blocked(x, z)) return; bake.add(b, x, terrain.heightAt(x, z) - 0.05 + dy, z, rot, kind, s); count(name); };
   // local offset from a building frame
   const loc = (h, lx, lz) => ({ x: h.x + lx * Math.cos(h.rot) + lz * Math.sin(h.rot), z: h.z - lx * Math.sin(h.rot) + lz * Math.cos(h.rot) });
 
@@ -303,7 +328,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
     if (!free(x, z, r) || terrain.distTo(x, z) < r + 3.2 || terrain.slopeAt(x, z) > 0.3) return null;
     const y = ground(x, z, w, d, rot) - 0.2;
     bake.add(b, x, y, z, rot, 'big');
-    const H = { x, z, y, rot, w, d, h, r, type }; houses.push(H); stats.buildings++;
+    const H = { x, z, y, rot, w, d, h, r, type }; addHouse(H); stats.buildings++;
     return H;
   };
   // garden dressing around a house (front faces the road)
@@ -325,7 +350,29 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
   // ----- villages from the real village list (entry/exit km) -----
   const villageRanges = [];
   const churchSites = [];
-  for (const v of villagesData) {
+  if (ign && ign.b) {
+    // real buildings at their IGN BD TOPO positions (replaces the procedural villages and farms)
+    for (const v of villagesData) villageRanges.push([v.entry_km * 1000 - 30, Math.max(v.exit_km * 1000 + 30, v.entry_km * 1000 + 200)]);
+    // keep the village sign spots clear (both sides, entries and exits)
+    for (const v of villagesData) for (const d of [v.entry_km * 1000 || 35, v.exit_km * 1000]) { const p = along(d); for (const sd of [1, -1]) addHouse({ x: p.x + p.nx * sd * 4.5, z: p.z + p.nz * sd * 4.5, r: 2.6, type: 'sign' }); }
+    stats.landmarks = addIGNLandmarks({ bake, addHouse }, ign, terrain);
+    stats.ign = placeIGNBuildings({ bake, road: terrain.roadQ, addHouse }, ign, terrain, { lanes });
+    stats.buildings = stats.ign.placed;
+    for (const H of houses) {
+      if (!H.ign || (H.kind !== 'H' && H.kind !== 'M') || H.w > 24) continue;
+      const dr = terrain.distTo(H.x, H.z);
+      if (dr < 45) dress(H, rand() < 0.75);
+      else if (dr < 110 && rand() < 0.25) dress(H, false);
+    }
+    stats.cars = addParkedCars(scene, { along, length, villageRanges, terrain, free, addHouse, houses, lanes });
+    // benches in the villages
+    for (const [d0, d1] of villageRanges) for (let d = d0; d < d1; d += 70 + rand() * 60) for (const sd of [1, -1]) {
+      if (rand() > 0.3) continue;
+      const q = along(d), bx = q.x + q.nx * sd * 4.4, bz = q.z + q.nz * sd * 4.4;
+      if (terrain.distTo(bx, bz) > 3.9 && free(bx, bz, 1)) prop(P.bench, bx, bz, Math.atan2(-q.nx * sd, -q.nz * sd), 'small', 'bench');
+    }
+  }
+  for (const v of (ign && ign.b) ? [] : villagesData) {
     const d0 = v.entry_km * 1000 - 60, d1 = Math.max(v.exit_km * 1000 + 60, d0 + 260);
     villageRanges.push([d0, d1]);
     // church first (landmark), mid-village, 30-45 m off the road
@@ -335,7 +382,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
       const x = p.x + p.nx * sd * off, z = p.z + p.nz * sd * off;
       if (terrain.distTo(x, z) < 24 || terrain.slopeAt(x, z) > 0.2 || !free(x, z, 16) || churchSites.some((c) => Math.hypot(c.x - x, c.z - z) < 600)) continue;
       const rot = Math.atan2(p.tx, p.tz) + (rand() - 0.5) * 0.4; // nave roughly parallel to the road
-      churchSites.push({ x, z, rot }); houses.push({ x, z, r: 15, type: 'church' });
+      churchSites.push({ x, z, rot }); addHouse({ x, z, r: 15, type: 'church' });
       const w = loc({ x, z, rot }, 9, -16); prop(P.well, w.x, w.z, rot, 'small', 'well');
       break;
     }
@@ -355,7 +402,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
 
   // ----- farms and isolated cottages between villages -----
   for (let d = 500; d < length - 300; d += 900 + rand() * 1300) {
-    if (inVillage(d)) continue;
+    if (inVillage(d) || (ign && ign.b)) continue;
     const p = along(d), sd = rand() < 0.5 ? 1 : -1, off = 30 + rand() * 40;
     const x = p.x + p.nx * sd * off, z = p.z + p.nz * sd * off, rot = Math.atan2(-p.nx * sd, -p.nz * sd) + (rand() - 0.5) * 0.3;
     if (rand() < 0.3) { const H = placeBuilding(rand() < 0.5 ? 'thatch' : 'timber', x, z, rot); if (H) dress(H, false); continue; }
@@ -414,7 +461,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = []) {
     prop(P.bale, x, z, rand() * 6.28, 'big', 'bale'); bales++;
   }
 
-  terrain.houses = houses.filter((h) => h.type !== 'church' && h.type !== 'reserved');
+  terrain.houses = houses.filter((h) => h.type !== 'church' && h.type !== 'reserved' && h.type !== 'car' && h.type !== 'chateau' && h.type !== 'sign');
   terrain.allHouses = houses;
   terrain.inVillage = inVillage;
   const chunks = bake.build(scene, toonMat({ vertexColors: true }));

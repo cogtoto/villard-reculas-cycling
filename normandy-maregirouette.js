@@ -454,7 +454,8 @@ function chooseSite(track, terrain) {
     if (!ok) continue;
     // path (local x = +13.5) should reach the road just ahead of the start line
     const pathD = dc + 13.5 * (cs * p.tx - sn * p.tz);
-    const score = (hmax - hmin) * 4 + Math.abs(pathD - 6) * 0.08 + (dc < 0 ? 2 : 0);
+    // keep the plot chosen for v0.5.45 (left of the road, ~6 m past the start) whatever the DEM
+    const score = (hmax - hmin) * 4 + Math.abs(pathD - 6) * 0.08 + (dc < 0 ? 2 : 0) + (sd !== -1 ? 40 : 0) + Math.abs(dc - 6) * 0.6;
     if (!best || score < best.score) best = { x, z, rot, score, dc, sd, pathD, drop: hmax - hmin };
   }
   return best;
@@ -692,4 +693,71 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
     return true;
   };
   return intro;
+}
+
+// ---------------------------------------------------------------- arrival at the end of the loop
+// The GPX loop starts and ends at home: the finish is the point of the last leg closest to the
+// garden gate. Arrival shot: from the chase camera, swing round to the façade, then hand over
+// to the ride summary.
+export function homeFinishDistance(home, track, sampleTrack) {
+  const gate = home.local(0, 20); // garden side towards the road
+  let best = { d: track.length, e: Infinity };
+  for (let d = Math.max(0, track.length - 700); d <= track.length; d += 2) {
+    const p = sampleTrack(track, d).pos, e = Math.hypot(p.x - gate.x, p.z - gate.z);
+    if (e < best.e) best = { d, e };
+  }
+  return best;
+}
+const ARRIVAL_KEYS = [
+  [2.0, [-26, 12, 44], [0, 3, 2]],
+  [4.6, [-14, 4.5, 27], [-0.5, 3.0, 0]],
+  [7.0, [6, 6.5, 26], [0, 3.2, 0]],
+];
+export function createArrival({ home, camera, groundAt, duration = 7, onDone, keep = null }) {
+  const w = (k) => { const p = home.local(k[0], k[2]); return new THREE.Vector3(p.x, home.groundAt(k[0], k[2]) + k[1], p.z); };
+  const P = [camera.position.clone()].concat(ARRIVAL_KEYS.map((k) => w(k[1])));
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
+  const T = [camera.position.clone().addScaledVector(fwd, 20)].concat(ARRIVAL_KEYS.map((k) => w(k[2])));
+  const times = [0].concat(ARRIVAL_KEYS.map((k) => k[0] * duration / 7));
+  const ov = document.createElement('div');
+  ov.id = 'home-arrival';
+  ov.innerHTML = '<div class="ha-title">Welcome home</div><div class="ha-sub">La Mare-Girouette · Le Beuron</div><div class="ha-skip">Click or press any key for your ride summary ▸</div>';
+  const st = document.createElement('style');
+  st.textContent = `#home-arrival{position:fixed;inset:0;z-index:50;pointer-events:none;font-family:system-ui,sans-serif;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.45)}
+#home-arrival .ha-title{position:absolute;left:6vw;bottom:16vh;font-size:clamp(28px,4.4vw,64px);font-weight:800;opacity:0;transition:opacity .8s}
+#home-arrival .ha-sub{position:absolute;left:6.2vw;bottom:11.5vh;font-size:clamp(14px,1.6vw,24px);opacity:0;transition:opacity .8s}
+#home-arrival .ha-skip{position:absolute;z-index:2;right:3vw;bottom:9vh;font-size:15px;background:rgba(30,40,48,.55);padding:8px 14px;border-radius:18px}
+#home-arrival:before,#home-arrival:after{content:'';position:absolute;left:0;right:0;height:7vh;background:#141a1f}
+#home-arrival:before{top:0}#home-arrival:after{bottom:0}`;
+  const hidden = [];
+  for (const el of document.body.children) if (el !== keep && el.tagName !== 'SCRIPT' && el.style.visibility !== 'hidden') { hidden.push(el); el.style.visibility = 'hidden'; }
+  document.head.appendChild(st); document.body.appendChild(ov);
+  const arr = { t: 0, paused: false, done: false, duration };
+  const finish = () => {
+    if (arr.done) return; arr.done = true;
+    removeEventListener('keydown', skip, true); removeEventListener('pointerdown', skip, true);
+    ov.remove(); st.remove(); for (const el of hidden) el.style.visibility = '';
+    if (onDone) onDone();
+  };
+  const skip = (e) => { if (arr.t < 0.6) return; if (e && e.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return; finish(); };
+  addEventListener('keydown', skip, true); addEventListener('pointerdown', skip, true);
+  arr.skip = finish;
+  const cr = (a, i, u) => { const p0 = a[Math.max(0, i - 1)], p1 = a[i], p2 = a[Math.min(a.length - 1, i + 1)], p3 = a[Math.min(a.length - 1, i + 2)], u2 = u * u, u3 = u2 * u, o = new THREE.Vector3();
+    for (const ax of ['x', 'y', 'z']) o[ax] = 0.5 * (2 * p1[ax] + (-p0[ax] + p2[ax]) * u + (2 * p0[ax] - 5 * p1[ax] + 4 * p2[ax] - p3[ax]) * u2 + (-p0[ax] + 3 * p1[ax] - 3 * p2[ax] + p3[ax]) * u3); return o; };
+  arr.update = (dt) => {
+    if (arr.done) return false;
+    if (!arr.paused) arr.t += dt;
+    const t = Math.min(arr.t, duration);
+    let i = 0; while (i < times.length - 2 && t > times[i + 1]) i++;
+    let u = (t - times[i]) / (times[i + 1] - times[i]); u = u * u * (3 - 2 * u);
+    const pos = cr(P, i, u), look = cr(T, i, u);
+    const gmin = (groundAt ? groundAt(pos.x, pos.z) : home.groundAt(0, 0)) + 0.8;
+    if (pos.y < gmin) pos.y = gmin;
+    camera.position.copy(pos); camera.lookAt(look);
+    home.dog.update(dt, camera.position);
+    const vis = t > 1.2 ? 1 : 0; ov.querySelector('.ha-title').style.opacity = ov.querySelector('.ha-sub').style.opacity = vis;
+    if (arr.t >= duration && !arr.paused) finish();
+    return true;
+  };
+  return arr;
 }
