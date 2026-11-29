@@ -4,7 +4,7 @@
 // few draw calls, outlines only near the camera).
 import * as THREE from 'three';
 import { toonMat, makeOutline } from './normandy-toon.js';
-import { placeIGNBuildings, addLanes, addIGNLandmarks, addParkedCars } from './normandy-ign-build.js';
+import { placeIGNBuildings, addLanes, addIGNLandmarks } from './normandy-ign-build.js';
 
 let seed = 4242;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -364,7 +364,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = [], ign =
       if (dr < 45) dress(H, rand() < 0.75);
       else if (dr < 110 && rand() < 0.25) dress(H, false);
     }
-    stats.cars = addParkedCars(scene, { along, length, villageRanges, terrain, free, addHouse, houses, lanes });
+    // no parked cars on the Normandy route (they did not fit the painted look)
     // benches in the villages
     for (const [d0, d1] of villageRanges) for (let d = d0; d < d1; d += 70 + rand() * 60) for (const sd of [1, -1]) {
       if (rand() > 0.3) continue;
