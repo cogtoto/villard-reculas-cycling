@@ -174,7 +174,7 @@
       </div>
     </div>
     
-    <div id="hint">Real GPS routes · Mock data by default · BLE when FTMS/Power sensor found · +/− = virtual gears (trainer resistance) · F = FPS counter · Source: IGN</div>
+    <div id="hint">Real GPS routes · Mock data by default · BLE when FTMS/Power sensor found · +/− = virtual gears (trainer resistance) · F = FPS counter · C = cinematic cameras · Source: IGN</div>
     <script type="module" src="/main.js"></script>
       <div id="shift-pad">
       <button id="shift-up" aria-label="Gear up">+</button>
@@ -289,6 +289,10 @@
           <option value="high">High (HDRI sky, high detail)</option>
         </select>
         <div style="margin-top:6px;font-size:13px;opacity:0.7">Auto-detected quality will be set if not changed</div>
+        <label style="display:flex;align-items:flex-start;gap:10px;margin-top:14px;font-size:15px;cursor:pointer">
+          <input id="cinematic-cameras" type="checkbox" checked style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
+          <span>Cinematic cameras <span style="opacity:.75;font-size:13px">— occasional side and aerial views during the ride (press C to toggle)</span></span>
+        </label>
       </div>
       
       <div style="margin-top:16px;text-align:right"><button type="submit" id="ftp-ok" style="padding:10px 18px;font-size:16px;border:0;border-radius:8px;background:#2e86de;color:#fff;font-weight:700">Confirm FTP</button></div>

@@ -29,6 +29,7 @@ import { startERGMode, stopERGMode, updateTargetPower, adjustTargetPower, isERGA
 import { getCoachingMessage, getRampTestMessage, shouldShowMessage, resetCoachingTimer } from './coaching.js';
 import { placeVillageSigns, checkSignProximity, resetSignAnnouncements } from './village-signs.js';
 import { graphicsSettings, fpsCounter } from './graphics-settings.js';
+import { createRideCameras, loadRideCameraPref, saveRideCameraPref } from './ride-cameras.js';
 import { setupLighting } from './sky-system.js';
 import { RealTerrainSystem } from './real-terrain.js';
 
@@ -191,6 +192,15 @@ let rideStartTime = 0; // Wall clock time when ride actually started
   qualitySelect.onchange = () => {
     graphicsSettings.setQuality(qualitySelect.value);
   };
+  const cineBox = document.getElementById('cinematic-cameras');
+  if (cineBox) {
+    cineBox.checked = loadRideCameraPref();
+    cineBox.onchange = () => {
+      const on = cineBox.checked;
+      saveRideCameraPref(on);
+      rideCameras.setEnabled(on);
+    };
+  }
   
   document.getElementById('ride-go').onclick = () => {
     selectedRoute = document.querySelector('input[name="route"]:checked')?.value || 'villard';
@@ -295,6 +305,21 @@ const riderModel = createRider();
 const rider = riderModel.group;
 scene.add(rider);
 
+const chaseLook = new THREE.Vector3();
+const rideCameras = createRideCameras({
+  camera, scene, sampleTrack,
+  getTrack: () => track,
+  getGroundAt: () => groundAt,
+  getRider: () => rider,
+  getRiderModel: () => riderModel,
+  isRideLive: () => !!(
+    rideStarted && !homeIntro && rideStartTime > 0 && track &&
+    document.getElementById('stats')?.style.display !== 'flex' &&
+    document.getElementById('stop-confirm')?.style.display !== 'flex'
+  ),
+});
+window.veloRideCameras = rideCameras;
+
 // --- État ---
 let state = { watts: 0, cadence: 0, speedKmh: 0, gradePct: 0, source: 'init' };
 let distanceM = 0; // distance locale le long du tracé GPX
@@ -334,9 +359,11 @@ const shift = (d) => {
     }
   }
 };
-addEventListener('keydown', (e) => { 
-  if (e.key === '+' || e.key === 'ArrowUp' && e.shiftKey) shift(1); 
-  if (e.key === '-' || e.key === 'ArrowDown' && e.shiftKey) shift(-1); 
+addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.key === '+' || e.key === 'ArrowUp' && e.shiftKey) shift(1);
+  if (e.key === '-' || e.key === 'ArrowDown' && e.shiftKey) shift(-1);
   // F key toggles FPS counter
   if (e.key === 'f' || e.key === 'F') {
     if (fpsCounter.element) {
@@ -344,6 +371,27 @@ addEventListener('keydown', (e) => {
     } else {
       fpsCounter.show();
     }
+  }
+  if ((e.key === 'c' || e.key === 'C') && !e.repeat) {
+    const on = rideCameras.toggle();
+    const box = document.getElementById('cinematic-cameras');
+    if (box) box.checked = on;
+    let el = document.getElementById('cam-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'cam-toast';
+      Object.assign(el.style, {
+        position: 'fixed', top: '16px', left: '50%', transform: 'translateX(-50%)',
+        zIndex: 40, background: 'rgba(10,20,30,.85)', color: '#fff',
+        padding: '8px 14px', borderRadius: '10px', font: '600 14px system-ui,sans-serif',
+        pointerEvents: 'none', display: 'none',
+      });
+      document.body.appendChild(el);
+    }
+    el.textContent = on ? 'Cinematic cameras on' : 'Cinematic cameras off';
+    el.style.display = 'block';
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.display = 'none'; }, 1800);
   }
 });
 // HR management: show field when HR data present, hide after 30s of no data
@@ -627,9 +675,12 @@ addEventListener('resize', () => {
 
 const camPos = new THREE.Vector3();
 const tmp = new THREE.Vector3();
-function tick() {
-  const dt = Math.min(clock.getDelta(), 0.1);
-  if (window._hlActive) { requestAnimationFrame(tick); return; } // highlight video renders its own frames
+function tick(forcedDt) {
+  const dt = forcedDt != null ? Math.max(0, +forcedDt) : Math.min(clock.getDelta(), 0.1);
+  if (window._hlActive || (window._manualTick && forcedDt == null)) {
+    if (!window._manualTick) requestAnimationFrame(tick);
+    return;
+  } // highlight video and the demo recorder render their own frames
   if (track) {
     // Workout logic
     if (currentWorkout && workoutStartTime > 0) {
@@ -733,6 +784,14 @@ function tick() {
     }
     
     // Physique : P = air + roulement + gravité, sur la pente réelle du GPX (inertie incluse)
+    if (window._lockPower) {
+      state.watts = window._lockPower.watts;
+      if (window._lockPower.cadence != null) state.cadence = window._lockPower.cadence;
+      state.source = window._lockPower.source || 'debug';
+      hud.watts.textContent = Math.round(state.watts);
+      hud.cadence.textContent = Math.round(state.cadence);
+      hud.source.textContent = state.source;
+    }
     const here = sampleTrack(track, distanceM);
     physV = homeIntro ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y);
     hud.speed.textContent = (physV * 3.6).toFixed(1);
@@ -801,8 +860,15 @@ function tick() {
       camPos.y = Math.max(camPos.y, Math.min(minY, pos.y + 25));
     }
     camera.position.copy(camPos);
-    camera.lookAt(ahead.x, ahead.y + 1, ahead.z);
+    chaseLook.set(ahead.x, ahead.y + 1, ahead.z);
+    camera.lookAt(chaseLook);
     if (homeIntro) homeIntro.update(dt);
+    else {
+      rideCameras.update(dt, {
+        distanceM, gradePct, speed: physV,
+        chaseP: camPos, chaseL: chaseLook,
+      });
+    }
     if (window._cameraOverride) {
       const o = window._cameraOverride;
       camera.position.set(o.x, o.y, o.z);
@@ -853,8 +919,9 @@ function tick() {
   // Update FPS counter if visible
   fpsCounter.update();
   
-  requestAnimationFrame(tick);
+  if (!window._manualTick) requestAnimationFrame(tick);
 }
+window.veloStep = (dt) => { clock.getDelta(); tick(dt); };
 
 // --- Téléportation depuis la mini-map : projection sur le segment le plus proche ---
 // Parcours aller-retour : parmi les projections quasi aussi proches (±25 m), on garde la plus proche de la distance actuelle.
@@ -880,6 +947,7 @@ function teleportTo(wx, wz) {
 
 // Debug console : veloTeleportKm(12.5)
 window.veloTeleportKm = (km) => { if (!track) return; const sm = sampleTrack(track, km * 1000); teleportTo(sm.pos.x, sm.pos.z); };
+window.veloGetDistance = () => distanceM;
 window.veloViewFinishChalet = (distance = 20) => {
   const f = window._finishChalet;
   if (!f) return false;
@@ -1040,6 +1108,8 @@ function loadRoute() {
       
       const s = sampleTrack(track, 0);
       camPos.set(s.pos.x - s.dir.x * 9, s.pos.y + 4, s.pos.z - s.dir.z * 9);
+      rideCameras.reset();
+      window._routeReady = true;
       
       // Start workout if selected (after the start-house intro when there is one)
       const startWorkout = () => { if (currentWorkout) {
@@ -1060,7 +1130,7 @@ function loadRoute() {
         const resetRide = () => { rideStartTime = 0; distanceM = 0; physV = 0; Object.assign(S, structuredClone(S_INIT)); S.t0 = Date.now(); };
         resetRide();
         homeIntro = createIntro({ home: terrain.home, track, camera, sampleTrack, groundAt, duration: 15, keep: renderer.domElement,
-          onDone: () => { homeIntro = null; resetRide(); startWorkout(); } });
+          onDone: () => { homeIntro = null; resetRide(); rideCameras.reset(); startWorkout(); } });
         window.veloIntro = homeIntro; // debug hook (screenshots): .paused / .t / .skip()
         window.veloHome = terrain.home;
       } else startWorkout();
