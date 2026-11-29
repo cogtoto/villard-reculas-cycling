@@ -678,7 +678,7 @@ const tmp = new THREE.Vector3();
 function tick(forcedDt) {
   const dt = forcedDt != null ? Math.max(0, +forcedDt) : Math.min(clock.getDelta(), 0.1);
   if (window._hlActive || (window._manualTick && forcedDt == null)) {
-    if (!window._manualTick) requestAnimationFrame(tick);
+    if (!window._manualTick) requestAnimationFrame(() => tick());
     return;
   } // highlight video and the demo recorder render their own frames
   if (track) {
@@ -919,7 +919,7 @@ function tick(forcedDt) {
   // Update FPS counter if visible
   fpsCounter.update();
   
-  if (!window._manualTick) requestAnimationFrame(tick);
+  if (!window._manualTick) requestAnimationFrame(() => tick());
 }
 window.veloStep = (dt) => { clock.getDelta(); tick(dt); };
 
