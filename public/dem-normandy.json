@@ -1,11 +1,12 @@
 {
- "source": "AWS Terrain Tiles (Terrarium) z13 \u2014 SRTM/Copernicus/IGN",
- "latN": 49.068,
- "lonW": 0.497,
- "step": 0.00025,
- "nx": 360,
- "ny": 264,
- "min": 109.86717224121094,
- "max": 196.9383544921875,
- "format": "int16 LE, row 0 = north"
+ "source": "IGN RGE ALTI (WMS-R ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES), resampled to 0.0002 deg, fetched 2026-11-29",
+ "latN": 49.0819,
+ "lonW": 0.47409999999999997,
+ "step": 0.0002,
+ "nx": 680,
+ "ny": 470,
+ "min": 105.2684555053711,
+ "max": 197.03211975097656,
+ "unit": "dm",
+ "format": "int16 LE decimetres, row 0 = north"
 }

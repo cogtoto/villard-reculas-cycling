@@ -17,7 +17,7 @@ import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE
 import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNormandyCows, addNormandyHouses, NORMANDY_ZONE_COLORS } from './normandy.js';
 import { addNormandyChurches } from './normandy-churches.js';
 import { addNormandyWorld } from './normandy-world.js';
-import { addMareGirouette, createIntro } from './normandy-maregirouette.js';
+import { addMareGirouette, createIntro, createArrival, homeFinishDistance } from './normandy-maregirouette.js';
 import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
@@ -65,7 +65,8 @@ const ROUTES = {
     description: '~21 km rolling',
     gpx: '/normandie-grand-camp.gpx',
     dem: { meta: '/dem-normandy.json', bin: '/dem-normandy.bin' },
-    setupTerrain: (scene, track, dem) => buildNormandyTerrain(scene, track, dem),
+    preload: () => fetch('/normandy-ign.json').then((r) => r.json()).catch((e) => { console.warn('IGN data', e); return null; }),
+    setupTerrain: (scene, track, dem, ign) => buildNormandyTerrain(scene, track, dem, ign),
     setupAtmosphere: (scene, renderer, sun, sunDir) => normandyAtmosphere(scene, renderer, sun, sunDir),
     roadStyle: 'toon',
     setupDecor: async (scene, track, terrain, progress) => {
@@ -75,11 +76,11 @@ const ROUTES = {
       if (progress) await progress('La Mare-Girouette…', 0.55);
       addMareGirouette(scene, track, terrain); // the start house + garden (reserves its plot first)
       if (progress) await progress('Villages and farms…', 0.6);
-      const w = addNormandyWorld(scene, track, terrain, villages);
+      const w = addNormandyWorld(scene, track, terrain, villages, terrain.ign);
       console.log('Toon world:', JSON.stringify(w.stats));
       if (progress) await progress('Trees and hedges…', 0.8);
       console.log('Vegetation:', addNormandyVegetation(scene, track, terrain), 'instances');
-      console.log('Churches:', addNormandyChurches(scene, track, terrain, w.churchSites));
+      if (!terrain.ign) console.log('Churches:', addNormandyChurches(scene, track, terrain, w.churchSites)); // IGN: real churches are landmarks
       // Cows: now low-poly toon Normandes baked in the world tiles (normandy-world.js)
     },
     zoneColors: NORMANDY_ZONE_COLORS
@@ -284,6 +285,7 @@ let sun = null, sunDirection = null;
 let seaMat = null;
 let frameNo = 0;
 let homeIntro = null; // Mare-Girouette intro flyover (Normandy): ride logic waits until it ends
+let homeArrival = null, homeFinish = null; // Normandy: the loop ends back at the house (arrival shot, then the summary)
 let groundAt = null; // hauteur du terrain (anti-caméra dans la pente)
 let routeTerrain = null; // terrain de la route (classAt pour les vues mer de la vidéo)
 let updateMinimap = null;
@@ -419,8 +421,15 @@ function recordStats(dt, here) {
   S.gearSum += gear * dt; S.gearMin = Math.min(S.gearMin, gear); S.gearMax = Math.max(S.gearMax, gear);
 }
 const fmtT = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + 'h ' : '') + String(m).padStart(h ? 2 : 1, '0') + 'm ' + String(x).padStart(2, '0') + 's'; };
-function showStats() {
-  document.getElementById('stats-route').textContent = ROUTES[selectedRoute].name + ' · ride paused';
+function startHomeArrival() {
+  if (homeArrival || !routeTerrain || !routeTerrain.home) return;
+  distanceM = homeFinish.d; physV = 0; rideStarted = false; arrivedFinish = true;
+  homeArrival = createArrival({ home: routeTerrain.home, camera, groundAt, duration: 7, keep: renderer.domElement,
+    onDone: () => { homeArrival = null; window.veloArrival = null; showStats('ride finished · welcome home'); } });
+  window.veloArrival = homeArrival; // debug hook (screenshots): .paused / .t / .skip()
+}
+function showStats(label = 'ride paused') {
+  document.getElementById('stats-route').textContent = ROUTES[selectedRoute].name + ' · ' + label;
   const kmh = (ms) => (ms * 3.6).toFixed(1);
   const avgV = S.moving ? S.dist / S.moving : 0, avgW = S.elapsed ? S.wSum / S.elapsed : 0;
   const np = S.npN ? Math.pow(S.np4 / S.npN, 0.25) : null;
@@ -734,15 +743,18 @@ function tick() {
     
     // Physique : P = air + roulement + gravité, sur la pente réelle du GPX (inertie incluse)
     const here = sampleTrack(track, distanceM);
-    physV = homeIntro ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y);
+    physV = (homeIntro || homeArrival) ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y);
     hud.speed.textContent = (physV * 3.6).toFixed(1);
-    if (rideStarted && !homeIntro) {
+    if (rideStarted && !homeIntro && !homeArrival) {
       // Initialize ride start time on first frame after scene loads
       if (rideStartTime === 0) {
         rideStartTime = performance.now();
       }
+      const before = distanceM;
       distanceM += physV * dt;
       recordStats(dt, here);
+      // Normandy: back at La Mare-Girouette at the end of the loop
+      if (homeFinish && before < homeFinish.d && distanceM >= homeFinish.d) startHomeArrival();
     }
     // Update timer display using wall clock time for accuracy
     if (rideStartTime > 0) {
@@ -803,6 +815,7 @@ function tick() {
     camera.position.copy(camPos);
     camera.lookAt(ahead.x, ahead.y + 1, ahead.z);
     if (homeIntro) homeIntro.update(dt);
+    if (homeArrival) homeArrival.update(dt);
     if (window._cameraOverride) {
       const o = window._cameraOverride;
       camera.position.set(o.x, o.y, o.z);
@@ -1063,6 +1076,9 @@ function loadRoute() {
           onDone: () => { homeIntro = null; resetRide(); startWorkout(); } });
         window.veloIntro = homeIntro; // debug hook (screenshots): .paused / .t / .skip()
         window.veloHome = terrain.home;
+        homeFinish = homeFinishDistance(terrain.home, track, sampleTrack);
+        console.log('Arrival: finish at', homeFinish.d.toFixed(0), 'm,', homeFinish.e.toFixed(1), 'm from the garden gate');
+        window.veloArrive = () => { distanceM = homeFinish.d - 0.5; rideStarted = true; startHomeArrival(); return homeArrival; }; // debug hook
       } else startWorkout();
     })
     .catch((e) => { console.error('GPX', e); closeLoadProgress(); hud.source.textContent = 'GPX not found'; });

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { makeRoofGeometry } from './decor.js';
 import { PAL, toonMat, toonInstanceMat, toonSkyMaterial, addToonClouds, makeOutline, setSmoothOutlineDir, setCentroidOutlineDir } from './normandy-toon.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { prepareWater, addWater, makeProj, makeRoadQuery } from './normandy-ign.js';
 
 function hash(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
 function vnoise(x, y) {
@@ -59,7 +60,7 @@ function createGrassTexture(baseColor, size = 512) {
   return tex;
 }
 
-export function buildNormandyTerrain(scene, track, dem) {
+export function buildNormandyTerrain(scene, track, dem, ign = null) {
   const pts = track.pts;
   const box = new THREE.Box3(); pts.forEach((p) => box.expandByPoint(new THREE.Vector3(p.x, 0, p.z)));
   const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
@@ -84,13 +85,16 @@ export function buildNormandyTerrain(scene, track, dem) {
 
   const o = track.origin, R = 6371000, kLat = Math.cos((o.lat0 * Math.PI) / 180);
   const toLL = (x, z) => [o.lat0 - (z / R) * 180 / Math.PI, o.lon0 + (x / (R * kLat)) * 180 / Math.PI];
-  const M = dem.meta, HD = dem.data;
+  const M = dem.meta, HD = dem.data, DK = M.unit === 'dm' ? 0.1 : 1; // IGN RGE ALTI is stored in decimetres
   const demAt = (x, z) => {
     const [lat, lon] = toLL(x, z);
     const fx = Math.max(0, Math.min(M.nx - 1.001, (lon - M.lonW) / M.step)), fy = Math.max(0, Math.min(M.ny - 1.001, (M.latN - lat) / M.step));
-    const i = Math.floor(fx), j = Math.floor(fy), ax = fx - i, ay = fy - j, g = (u, v) => HD[v * M.nx + u];
+    const i = Math.floor(fx), j = Math.floor(fy), ax = fx - i, ay = fy - j, g = (u, v) => HD[v * M.nx + u] * DK;
     return (g(i, j) * (1 - ax) + g(i + 1, j) * ax) * (1 - ay) + (g(i, j + 1) * (1 - ax) + g(i + 1, j + 1) * ax) * ay;
   };
+
+  // real water (IGN BD TOPO): Charentonne, brooks, lakes -> level profiles + valley field
+  const water = ign ? prepareWater(ign, track, demAt) : null;
 
   const W = size.x + 4000, H = size.z + 4000;
   c.set(c.x, 0, c.z);
@@ -114,6 +118,19 @@ export function buildNormandyTerrain(scene, track, dem) {
     }
     pos.setY(i, y);
   }
+  // keep the road-fitted terrain as the 'natural' ground, then carve the valleys of the water
+  const natY = new Float32Array(pos.count); for (let i = 0; i < pos.count; i++) natY[i] = pos.getY(i);
+  if (water) {
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + c.x, z = pos.getZ(i) + c.z, y = pos.getY(i);
+      const cv = water.carve(x, z);
+      if (cv.v < y) {
+        const nr = nearest(x, z, 1), wr = cv.bridge ? 1 : THREE.MathUtils.smoothstep(nr.d, 6, 18);
+        pos.setY(i, y - wr * (y - cv.v));
+      }
+      const lk = water.lakeAt(x, z, 3); if (lk) pos.setY(i, Math.min(pos.getY(i), lk.level - 1.0));
+    }
+  }
   geo.computeVertexNormals();
 
   const heightAt = (x, z) => {
@@ -123,6 +140,27 @@ export function buildNormandyTerrain(scene, track, dem) {
     const fx = gx - i, fz = gz - j, Y = (a, b) => pos.getY(b * (SX + 1) + a);
     return (Y(i, j) * (1 - fx) + Y(i + 1, j) * fx) * (1 - fz) + (Y(i, j + 1) * (1 - fx) + Y(i + 1, j + 1) * fx) * fz;
   };
+  const naturalAt = (x, z) => {
+    const x0 = c.x - W / 2, z0 = c.z - H / 2, gx = ((x - x0) / W) * SX, gz = ((z - z0) / H) * SZ;
+    const i = Math.max(0, Math.min(SX - 1, Math.floor(gx))), j = Math.max(0, Math.min(SZ - 1, Math.floor(gz))), fx = gx - i, fz = gz - j, Y = (a, b) => natY[b * (SX + 1) + a];
+    return (Y(i, j) * (1 - fx) + Y(i + 1, j) * fx) * (1 - fz) + (Y(i, j + 1) * (1 - fx) + Y(i + 1, j + 1) * fx) * fz;
+  };
+  if (water) {
+    // fix-up: the coarse grid must stay under the water surface everywhere inside a channel
+    let lowered = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      for (const L of water.lines) for (let pi = 0; pi < L.pts.length; pi++) for (const o of [-L.w / 2, 0, L.w / 2]) {
+        const p = L.pts[pi], a = L.pts[Math.min(L.pts.length - 1, pi + 1)], b = L.pts[Math.max(0, pi - 1)];
+        const tx = a.x - b.x, tz = a.z - b.z, Ln = Math.hypot(tx, tz) || 1, x = p.x - tz / Ln * o, z = p.z + tx / Ln * o;
+        if (heightAt(x, z) <= p.y - 0.18) continue;
+        if (!p.bridge && nearest(x, z, 1).d < 4.5) continue;
+        const x0 = c.x - W / 2, z0 = c.z - H / 2, gi = Math.floor(((x - x0) / W) * SX), gj = Math.floor(((z - z0) / H) * SZ);
+        for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const k = (gj + dj) * (SX + 1) + gi + di; if (k >= 0 && k < pos.count && pos.getY(k) > p.y - 1.25) { pos.setY(k, p.y - 1.25); lowered++; } }
+      }
+    }
+    if (lowered) { geo.computeVertexNormals(); }
+    water.stats.gridLowered = lowered;
+  }
   const slopeAt = (x, z) => { const e = 20; return Math.hypot(heightAt(x + e, z) - heightAt(x - e, z), heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e); };
 
   const parcelSize = 180;
@@ -149,6 +187,7 @@ export function buildNormandyTerrain(scene, track, dem) {
   const classify = (x, z) => {
     if (Math.hypot(x - start.x, z - start.z) < 180 + vnoise(x * 0.01, z * 0.01) * 60) return 'village';
     if (distTo(x, z) < 8) return 'roadside';
+    if (water) { const wd = water.wetDist(x, z); if (wd < 0) return 'water'; if (wd < 6.5) return 'riverbank'; }
     if (hedgeAt(x, z) && distTo(x, z) > 12) return 'hedgerow';
     if (orchardMask(x, z)) return 'orchard';
     const [pcx, pcz] = parcelId(x, z), pn = hash(pcx, pcz);
@@ -168,7 +207,7 @@ export function buildNormandyTerrain(scene, track, dem) {
   const FIELD = [0x8fcf5c, 0x9fd866, 0x7cc455, 0x6db850, 0xa9d96e, 0x86c95a].map(C);
   const COL = {
     hedgerow: C(0x3f8a44), orchard: C(0x96d06c), colza: C(0xf2d64a), wheat: C(0xe8cf7e), flax: C(0xc89a66), maize: C(0x5f9e45),
-    village: C(0xa8d475), roadside: C(0x8fcf5c)
+    village: C(0xa8d475), roadside: C(0x8fcf5c), water: C(0x5aa6c8), riverbank: C(0x62b24c)
   };
   for (let j = 0; j < FZ; j++) {
     for (let i = 0; i < FX; i++) {
@@ -180,6 +219,8 @@ export function buildNormandyTerrain(scene, track, dem) {
       else if (k === 'orchard') col = COL.orchard;
       else if (k === 'village') col = COL.village;
       else if (k === 'roadside') col = COL.roadside;
+      else if (k === 'water') col = COL.water;
+      else if (k === 'riverbank') col = COL.riverbank;
       else {
         const [pcx, pcz] = parcelId(x, z), ph = hash(pcx * 1.7 + 3, pcz * 2.3 + 1);
         const fk = fieldKind(x, z);
@@ -207,8 +248,21 @@ export function buildNormandyTerrain(scene, track, dem) {
   land.receiveShadow = true;
   scene.add(land);
 
-  const isLand = (x, z) => slopeAt(x, z) < 0.35 && classify(x, z) !== 'hedgerow';
-  return { land, isLand, classify, fieldKind, distTo, heightAt, slopeAt, orchardMask, hedgeAt, houses: [], center: c, span: Math.max(size.x, size.z) };
+  const isLand = (x, z) => slopeAt(x, z) < 0.35 && classify(x, z) !== 'hedgerow' && (!water || water.wetDist(x, z) > 2);
+  const T = { land, isLand, classify, fieldKind, distTo, heightAt, slopeAt, orchardMask, hedgeAt, houses: [], center: c, span: Math.max(size.x, size.z), water, naturalAt, _track: track, toXZ: makeProj(track.origin).toXZ };
+  // wet(x,z,m): true when a point is within m metres of water (rivers, brooks, lakes)
+  T.wet = (x, z, m = 1) => !!water && water.wetDist(x, z) < m;
+  T.ign = ign;
+  T.roadQ = water ? water.road : makeRoadQuery(track);
+  if (localStorage.getItem('vv.debug') === '1') window._nIGN = { toXZ: T.toXZ, terrain: T, water, waterAt: (x, z) => { const l = water && water.levelAt(x, z); return l == null ? -1e9 : l; } };
+  if (water) {
+    const x0 = c.x - W / 2, z0 = c.z - H / 2;
+    const grid = { heightAt, natural: naturalAt, uv: (x, z) => [(x - x0) / W, 1 - (z - z0) / H],
+      stripMat: toonMat({ map: fieldTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }) };
+    water.stats.render = addWater(scene, water, T, grid);
+    console.log('IGN water:', JSON.stringify(water.stats));
+  }
+  return T;
 }
 
 // Toon Normandy (Messenger-inspired): vivid blue sky, cream horizon, cel sun, warm light
@@ -294,7 +348,10 @@ export function addNormandyVegetation(scene, track, terrain, maxField = 6500) {
     const A = pts[lo], B = pts[hi], s = cum[hi] - cum[lo] || 1, t = (d - cum[lo]) / s;
     return { x: A.x + (B.x - A.x) * t, z: A.z + (B.z - A.z) * t, tx: (B.x - A.x) / s, tz: (B.z - A.z) / s };
   };
-  const nearHouse = (x, z, r2) => (terrain.allHouses || terrain.houses).some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < (h.r ? (h.r + 2) ** 2 : r2));
+  const nearHouseRaw = terrain.nearHouse ? (x, z) => terrain.nearHouse(x, z, 2) // spatial grid (thousands of IGN buildings)
+    : (x, z, r2) => (terrain.allHouses || terrain.houses).some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < (h.r ? (h.r + 2) ** 2 : r2));
+  // nothing in the water or on a side lane
+  const nearHouse = (x, z, r2) => nearHouseRaw(x, z, r2) || (terrain.wet && terrain.wet(x, z, 1.8)) || (terrain.onLane && terrain.onLane(x, z, 1.2));
 
   // ROADSIDE HEDGES: continuous-looking rows of 3 m segments, with field gates / gaps
   for (const side of [-1, 1]) {
@@ -339,6 +396,24 @@ export function addNormandyVegetation(scene, track, terrain, maxField = 6500) {
       const tt = rand();
       if (tt < 0.5) oaks.push(item); else if (tt < 0.8) beeches.push(item); else willows.push(item);
     }
+  }
+
+  // RIVERSIDE: willows and poplars along the Charentonne and the brooks (a bank or two metres back)
+  if (terrain.water) {
+    let n = 0;
+    for (const L of terrain.water.lines) {
+      const P = L.pts, hw = L.w / 2;
+      for (let i = 1; i < P.length - 1 && n < 1400; i++) {
+        if (rand() > (L.main ? 0.16 : 0.1)) continue;
+        const a = P[i - 1], b = P[i + 1], tl = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / tl, nz = (b.x - a.x) / tl;
+        const sd = rand() < 0.5 ? 1 : -1, off = hw + 2.4 + rand() * 4.5, x = P[i].x + nx * sd * off, z = P[i].z + nz * sd * off;
+        if (terrain.distTo(x, z) < 9 || nearHouse(x, z, 40)) continue;
+        const item = { x, y: terrain.heightAt(x, z) - 0.18, z, s: 0.8 + rand() * 0.45, r: rand() * 6.28 };
+        if (rand() < 0.62) willows.push(item); else if (rand() < 0.7) poplars.push(item); else oaks.push(item);
+        n++;
+      }
+    }
+    terrain.riverTrees = n;
   }
 
   // Spatial chunks (500 m tiles): frustum culling works for the view AND the
