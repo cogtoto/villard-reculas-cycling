@@ -489,7 +489,7 @@ function showStats() {
     const name = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10) + '.tcx';
     try {
       // Get current version from package.json or default
-      const appVersion = '0.5.44';
+      const appVersion = '0.5.45';
       const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: appVersion }));
       if (how.startsWith('Saved to')) {
         msg.textContent = `✓ ${how} — also shared`;
