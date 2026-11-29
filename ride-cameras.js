@@ -23,6 +23,60 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
 const rand = (a, b) => a + Math.random() * (b - a);
 
+// Still / cinematic pose used by the live ride cameras and by ride photos.
+export function shotPose(kind, f, u, side, extra = {}) {
+  const p = f.pos, dir = f.dir, n = f.nrm;
+  const put = (back, lat, up, lookFwd, lookLat, lookY, clear, avoid = 'raise') => ({
+    x: p.x - dir.x * back + n.x * lat,
+    y: p.y + up,
+    z: p.z - dir.z * back + n.z * lat,
+    lx: p.x + dir.x * lookFwd + n.x * lookLat,
+    ly: p.y + lookY,
+    lz: p.z + dir.z * lookFwd + n.z * lookLat,
+    clear, avoid,
+  });
+  const e = ease(u);
+  switch (kind) {
+    case 'aerial':
+      return put(
+        lerp(8, 6, e), -side * lerp(12, 16, e), lerp(11, 16.5, e),
+        lerp(8, 14, e), side * 2, lerp(-0.4, -1.2, e),
+        6, 'raise',
+      );
+    case 'side':
+      return put(
+        lerp(3.6, 2.4, e), -side * lerp(7.6, 8.6, e), lerp(2.35, 2.65, e),
+        3.6, 0, 1.15,
+        2.0, 'raise',
+      );
+    case 'front34': {
+      const ang = lerp(40, 78, e) * Math.PI / 180;
+      const R = lerp(6.8, 7.4, e);
+      return put(
+        -R * Math.cos(ang), side * R * Math.sin(ang), lerp(2.2, 2.55, e),
+        0.4, 0, 1.1,
+        1.6, 'pull',
+      );
+    }
+    case 'low':
+      return put(
+        lerp(4.2, 3.6, e), -side * lerp(5.2, 5.6, e), lerp(1.55, 1.75, e),
+        5.5, 0, 1.2,
+        1.25, 'pull',
+      );
+    case 'roadside': {
+      const a = extra.anchor;
+      return {
+        x: a.x, y: a.y, z: a.z,
+        lx: f.pos.x, ly: f.pos.y + 1.12, lz: f.pos.z,
+        clear: a.clear ?? 1.6, avoid: 'raise',
+      };
+    }
+    default:
+      return put(9, 0, 4, 15, 0, 1, 2.5, 'raise');
+  }
+}
+
 export function createRideCameras({
   camera,
   scene,
@@ -127,56 +181,7 @@ export function createRideCameras({
   }
 
   function camFor(kind, f, u, side, extra) {
-    const p = f.pos, dir = f.dir, n = f.nrm;
-    const put = (back, lat, up, lookFwd, lookLat, lookY, clear, avoid = 'raise') => ({
-      x: p.x - dir.x * back + n.x * lat,
-      y: p.y + up,
-      z: p.z - dir.z * back + n.z * lat,
-      lx: p.x + dir.x * lookFwd + n.x * lookLat,
-      ly: p.y + lookY,
-      lz: p.z + dir.z * lookFwd + n.z * lookLat,
-      clear, avoid,
-    });
-    const e = ease(u);
-    switch (kind) {
-      case 'aerial':
-        return put(
-          lerp(8, 6, e), -side * lerp(12, 16, e), lerp(11, 16.5, e),
-          lerp(8, 14, e), side * 2, lerp(-0.4, -1.2, e),
-          6, 'raise',
-        );
-      case 'side':
-        return put(
-          lerp(3.6, 2.4, e), -side * lerp(7.6, 8.6, e), lerp(2.35, 2.65, e),
-          3.6, 0, 1.15,
-          2.0, 'raise',
-        );
-      case 'front34': {
-        const ang = lerp(40, 78, e) * Math.PI / 180;
-        const R = lerp(6.8, 7.4, e);
-        return put(
-          -R * Math.cos(ang), side * R * Math.sin(ang), lerp(2.2, 2.55, e),
-          0.4, 0, 1.1,
-          1.6, 'pull',
-        );
-      }
-      case 'low':
-        return put(
-          lerp(4.2, 3.6, e), -side * lerp(5.2, 5.6, e), lerp(1.55, 1.75, e),
-          5.5, 0, 1.2,
-          1.25, 'pull',
-        );
-      case 'roadside': {
-        const a = extra.anchor;
-        return {
-          x: a.x, y: a.y, z: a.z,
-          lx: p.x, ly: p.y + 1.12, lz: p.z,
-          clear: a.clear ?? 1.6, avoid: 'raise',
-        };
-      }
-      default:
-        return put(9, 0, 4, 15, 0, 1, 2.5, 'raise');
-    }
+    return shotPose(kind, f, u, side, extra);
   }
 
   function isIgnored(obj, rider, riderModel) {

@@ -127,3 +127,40 @@ export async function saveFile(filename, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   return 'downloaded';
 }
+
+async function blobToBase64(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const chunk = 0x8000;
+  let s = '';
+  for (let i = 0; i < buf.length; i += chunk) {
+    s += String.fromCharCode.apply(null, buf.subarray(i, i + chunk));
+  }
+  return btoa(s);
+}
+
+// Same download path as saveFile, for JPEG ride photos (and any other binary).
+// On Android the photos are written next to the TCX; the share sheet stays on the TCX.
+export async function saveBlob(filename, blob) {
+  const mime = blob.type || 'application/octet-stream';
+  if (Capacitor.isNativePlatform()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const data = await blobToBase64(blob);
+    await Filesystem.writeFile({ path: filename, data, directory: Directory.Cache });
+    try {
+      try { await Filesystem.mkdir({ path: 'VeloVirtuel', directory: Directory.Documents, recursive: true }); } catch {}
+      await Filesystem.writeFile({ path: `VeloVirtuel/${filename}`, data, directory: Directory.Documents });
+      return `Saved to Documents/VeloVirtuel/${filename}`;
+    } catch (e) {
+      console.warn('Failed to save blob to Downloads folder:', e);
+      return 'cached';
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+  return 'downloaded';
+}

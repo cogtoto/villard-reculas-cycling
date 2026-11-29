@@ -201,6 +201,7 @@
     <div id="stats" class="vv-modal" style="display:none"><div class="vv-box" id="stats-panel" tabindex="-1">
       <h2 style="margin:0 0 4px">Ride summary</h2><div id="stats-route" style="opacity:.7;margin-bottom:6px"></div>
       <div id="stats-body"></div>
+      <div id="ride-photos" style="display:none;margin-top:12px"></div>
       <div id="stats-garmin-msg" style="margin-top:12px;font-size:13px;opacity:.85"></div>
       <div id="hl-box" style="margin-top:14px;padding:12px;border-radius:12px;background:rgba(255,255,255,.06)">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="flex:1;min-width:160px">Highlight video (15 s)</b>
@@ -272,6 +273,18 @@
       .st-zt { width: 30px; text-align: center; border-radius: 5px; font-weight: 700; } .st-zn { width: 110px; }
       .st-zb { flex: 1; height: 10px; background: #263847; border-radius: 5px; overflow: hidden; } .st-zb i { display: block; height: 100%; }
       .st-zp { width: 72px; text-align: right; opacity: .85; }
+
+      #ride-photos .rp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+      #ride-photos .rp-card { margin: 0; background: #263847; border-radius: 10px; overflow: hidden; }
+      #ride-photos .rp-card img { display: block; width: 100%; height: 86px; object-fit: cover; background: #111; }
+      #ride-photos .rp-card figcaption { padding: 5px 7px 7px; font-size: 11px; opacity: .85; line-height: 1.3; }
+      #ride-photos .rp-empty .rp-ph { height: 86px; display: flex; align-items: center; justify-content: center; font-size: 12px; opacity: .6; background: #1a2733; }
+      #ride-photos .rp-note { margin-top: 8px; font-size: 12px; opacity: .8; }
+      @media (max-width: 520px) {
+        #ride-photos .rp-grid { grid-template-columns: 1fr; }
+        #ride-photos .rp-card img, #ride-photos .rp-empty .rp-ph { height: 120px; }
+      }
+
     </style>
   <div id="intro">
   <div class="intro-card">

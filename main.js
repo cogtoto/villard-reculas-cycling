@@ -22,14 +22,15 @@ import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
-import { buildTcx, saveFile, toLatLon } from './export.js';
+import { buildTcx, saveFile, saveBlob, toLatLon } from './export.js';
 import { recentHeartRate } from './hr-telemetry.js';
 import { renderHighlight } from './highlight.js';
 import { startERGMode, stopERGMode, updateTargetPower, adjustTargetPower, isERGActive, initializeERGMode } from './erg-mode.js';
 import { getCoachingMessage, getRampTestMessage, shouldShowMessage, resetCoachingTimer } from './coaching.js';
 import { placeVillageSigns, checkSignProximity, resetSignAnnouncements } from './village-signs.js';
 import { graphicsSettings, fpsCounter } from './graphics-settings.js';
-import { createRideCameras, loadRideCameraPref, saveRideCameraPref } from './ride-cameras.js';
+import { createRideCameras, loadRideCameraPref, saveRideCameraPref, shotPose } from './ride-cameras.js';
+import { createRidePhotos, renderPhotoThumbs } from './ride-photos.js';
 import { setupLighting } from './sky-system.js';
 import { RealTerrainSystem } from './real-terrain.js';
 
@@ -321,6 +322,15 @@ const rideCameras = createRideCameras({
   ),
 });
 window.veloRideCameras = rideCameras;
+const ridePhotos = createRidePhotos({
+  renderer, scene, camera, sampleTrack,
+  getTrack: () => track,
+  getGroundAt: () => groundAt,
+  shotPose,
+  onChange: (photos) => renderPhotoThumbs(document.getElementById('ride-photos'), photos),
+});
+window.veloRidePhotos = ridePhotos;
+
 
 // --- État ---
 let state = { watts: 0, cadence: 0, speedKmh: 0, gradePct: 0, source: 'init' };
@@ -506,6 +516,7 @@ function showStats(label = 'ride paused') {
   panel.style.display = 'flex';
   const box = document.getElementById('stats-panel');
   if (box) { box.scrollTop = 0; box.focus({ preventScroll: true }); }
+  renderPhotoThumbs(document.getElementById('ride-photos'), ridePhotos.getPhotos());
 }
 {
   const $ = (id) => document.getElementById(id), confirmBox = $('stop-confirm');
@@ -544,15 +555,27 @@ function showStats(label = 'ride paused') {
     if (S.samples.length < 2) { msg.textContent = 'Ride a little longer first — not enough data yet.'; return; }
     btn.disabled = true; btn.textContent = 'Exporting…';
     const routeName = ROUTES[selectedRoute].name;
-    const name = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10) + '.tcx';
+    const base = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10);
+    const name = base + '.tcx';
     try {
       // Get current version from package.json or default
       const appVersion = '0.5.46';
       const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: appVersion }));
+      const ready = ridePhotos.readyPhotos();
+      for (let i = 0; i < ready.length; i++) {
+        await saveBlob(`${base}_photo${i + 1}.jpg`, ready[i].blob);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const photoNote = ready.length
+        ? (ready.length === 1 ? ' and 1 ride photo' : ` and ${ready.length} ride photos`)
+        : '';
       if (how.startsWith('Saved to')) {
-        msg.textContent = `✓ ${how} — also shared`;
+        msg.textContent = `✓ ${how}${photoNote} — also shared. Add the photos to the activity on Garmin Connect after import.`;
       } else {
-        msg.textContent = how === 'shared' ? '✓ Shared to Garmin Connect / Drive / Email' : '✓ Downloaded — import into Garmin Connect';
+        msg.textContent = (how === 'shared'
+          ? '✓ Shared to Garmin Connect / Drive / Email'
+          : '✓ Downloaded — import the TCX into Garmin Connect')
+          + (ready.length ? photoNote + '. Add the photos to the activity after import.' : '');
       }
       btn.textContent = '✓ Exported'; btn.disabled = false;
     } catch (e) {
@@ -929,6 +952,12 @@ function tick(forcedDt) {
   }
   
   renderer.render(scene, camera);
+  if (ridePhotos) {
+    ridePhotos.afterRender({
+      distanceM,
+      live: !!(rideStarted && track && !homeIntro && !homeArrival),
+    });
+  }
   
   // Update FPS counter if visible
   fpsCounter.update();
@@ -936,6 +965,24 @@ function tick(forcedDt) {
   if (!window._manualTick) requestAnimationFrame(() => tick());
 }
 window.veloStep = (dt) => { clock.getDelta(); tick(dt); };
+
+
+function planRidePhotos() {
+  if (!track) return;
+  const extras = [];
+  const fin = window._finishChalet;
+  if (fin && Number.isFinite(fin.x)) extras.push({ kind: 'chalet', x: fin.x, z: fin.z, label: 'Finish chalet' });
+  ridePhotos.plan({
+    track,
+    signs: villageSigns,
+    ign: routeTerrain?.ign || null,
+    origin: track.origin,
+    wetDist: routeTerrain?.water?.wetDist || null,
+    crossings: routeTerrain?.water?.stats?.crossings || [],
+    scenicAt: scenicFn(),
+    extras,
+  });
+}
 
 // --- Téléportation depuis la mini-map : projection sur le segment le plus proche ---
 // Parcours aller-retour : parmi les projections quasi aussi proches (±25 m), on garde la plus proche de la distance actuelle.
@@ -1117,6 +1164,7 @@ function loadRoute() {
           }
           console.log(`Placed ${villageSigns.length} village signs`);
           resetSignAnnouncements(villageSigns);
+          planRidePhotos();
         })
         .catch(err => console.error('Village signs not loaded:', err));
       
@@ -1124,6 +1172,7 @@ function loadRoute() {
       camPos.set(s.pos.x - s.dir.x * 9, s.pos.y + 4, s.pos.z - s.dir.z * 9);
       rideCameras.reset();
       window._routeReady = true;
+      planRidePhotos();
       
       // Start workout if selected (after the start-house intro when there is one)
       const startWorkout = () => { if (currentWorkout) {
@@ -1141,7 +1190,7 @@ function loadRoute() {
       } };
       if (terrain.home && !window._noIntro) {
         // nothing of the ride counts before the intro ends (the frames rendered while loading included)
-        const resetRide = () => { rideStartTime = 0; distanceM = 0; physV = 0; Object.assign(S, structuredClone(S_INIT)); S.t0 = Date.now(); };
+        const resetRide = () => { rideStartTime = 0; distanceM = 0; physV = 0; Object.assign(S, structuredClone(S_INIT)); S.t0 = Date.now(); ridePhotos.resetCaptures(); };
         resetRide();
         homeIntro = createIntro({ home: terrain.home, track, camera, sampleTrack, groundAt, duration: 15, keep: renderer.domElement,
           onDone: () => { homeIntro = null; resetRide(); rideCameras.reset(); startWorkout(); } });
