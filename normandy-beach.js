@@ -1,5 +1,6 @@
 // A small bucolic pebble beach on the Charentonne at Saint-Quentin-des-Isles, on the approach side of the
-// bridge (downstream, north bank: the open meadow between the road and the river on the IGN orthophoto).
+// bridge: upstream, on the bank between the road and the western lane (the grassy clearing along the river on
+// the IGN orthophoto), i.e. on the rider's right, in full view as the road drops to the bridge.
 // Painted-toon look: a pale pebble apron under the shoreline foam, rounded pebbles, a few outlined rocks,
 // reed clumps at both ends and wildflowers on the grassy slope. Two merged meshes (~6k tris), no textures.
 import * as THREE from 'three';
@@ -58,7 +59,8 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
     return { x: A.x + (B.x - A.x) * t, z: A.z + (B.z - A.z) * t, y: A.y + (B.y - A.y) * t, tx, tz, i, t };
   };
   // bank on the approach side of the bridge (the rider comes from -road direction)
-  const sc = P[k].s, probe = at(sc + 14);
+  const DIR = -1;                                        // -1: upstream reach (rider's right on the approach)
+  const sc = P[k].s, probe = at(sc + DIR * 14);
   const side = ((-probe.tz) * -br.tx + probe.tx * -br.tz) > 0 ? 1 : -1;
   // ground height of the refined valley strip (same profile as addWater, main river columns)
   const offs = [0, 0.6 * hw, hw, hw + 1.15, hw + 3, hw + 6, hw + 11, hw + 18, hw + 27, hw + 40];
@@ -77,9 +79,9 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   };
   const W = (s, o) => { const q = at(s); return { x: q.x + (-q.tz) * side * o, z: q.z + q.tx * side * o }; };
   const roadD = (x, z) => water.road.q(x, z, 12).d;
-  // beach from where the bank clears the bridge (> 6.5 m from the road axis) for ~18 m downstream
-  let s0 = sc + 4; while (s0 < sc + 30) { const w = W(s0, hw + 1); if (roadD(w.x, w.z) > 6.5) break; s0 += 0.5; }
-  const LEN = 18, s1 = s0 + LEN;
+  // beach from where the bank clears the bridge (> 6.5 m from the road axis) for ~20 m along the bank
+  let sN = sc + DIR * 4; while (Math.abs(sN - sc) < 30) { const w = W(sN, hw + 1); if (roadD(w.x, w.z) > 6.5) break; sN += DIR * 0.5; }
+  const LEN = 20, s0 = Math.min(sN, sN + DIR * LEN), s1 = s0 + LEN;
   const width = (s) => { const t = (s - s0) / LEN; return 0.4 + 2.5 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t))), 0.8) * (0.85 + 0.3 * Math.sin(s * 0.9)); };
   const a0 = hw - 0.25;                                  // starts under the water so the foam laps onto it
   const sand = new Acc(), solid = new Acc(), rocks = new Acc();
@@ -117,6 +119,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const reedG = new THREE.ConeGeometry(0.045, 1, 3), catG = new THREE.CylinderGeometry(0.05, 0.05, 0.22, 5);
   for (const [sc0, n] of [[s0 - 2.2, 16], [s1 + 2.4, 20], [s1 + 5, 12]]) for (let i = 0; i < n; i++) {
     const s = sc0 + R(-1.3, 1.3), o = hw + R(-0.5, 0.6), w = W(s, o), h = R(0.9, 1.7), y = groundY(s, o);
+    if (roadD(w.x, w.z) < 5) continue;
     const yaw = R(0, 6.28), lean = R(-0.18, 0.18), wl = at(s).y;
     solid.add(reedG, w.x, Math.max(y, wl) + h / 2 - 0.15, w.z, yaw, 1, h, 1, C.reed[i % 3], lean);
     if (i % 4 === 0) solid.add(catG, w.x + Math.sin(lean) * h * 0.4, Math.max(y, wl) + h * 0.9, w.z, yaw, 1, 1, 1, C.cat, lean);

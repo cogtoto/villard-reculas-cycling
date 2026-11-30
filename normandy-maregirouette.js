@@ -524,7 +524,7 @@ export function addMareGirouette(scene, track, terrain) {
     for (let i = 0; i < rows.length - 1; i++) {
       const A = rows[i], B2 = rows[i + 1], lf = [A.lift, B2.lift, B2.lift, A.lift];
       const cols = [dirt, rut, A.grassy && B2.grassy ? crown : dirt, rut, dirt];
-      for (let j = 0; j < 5; j++) qd([A.o[j + 1], B2.o[j + 1], B2.o[j], A.o[j]], cols[j], lf);   // same winding as strip()
+      for (let j = 0; j < 5; j++) qd([A.o[j], B2.o[j], B2.o[j + 1], A.o[j + 1]], cols[j], lf);   // faces up (strip() winds these the other way)
     }
     // grass tufts on both ragged edges (not near the tarmac)
     rows.forEach((r, i) => {
