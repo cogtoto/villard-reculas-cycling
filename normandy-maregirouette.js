@@ -510,15 +510,15 @@ export function addMareGirouette(scene, track, terrain) {
     const roadDist = (lx, lz) => { const w = W2(lx, lz); return terrain.distTo(w.x, w.z); };
     let end = line.findIndex(([lx, lz]) => roadDist(lx, lz) < 2.25); if (end < 0) end = line.length;
     const pts = line.slice(0, end);
-    const dirt = 0xa47b52, rut = 0x7f5b3b, crown = 0x86c25a, edgeG = 0x9bcf63;
+    const dirt = 0xb98f62, rut = 0x9a7149, crown = 0x8cc75c, edgeG = 0x9bcf63;
     const hash = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
     const qd = (q, col, lifts) => { const c = new THREE.Color(col), yy = q.map(([lx, lz], j) => gy(lx, lz) + lifts[j]); for (const i of [0, 2, 1, 0, 3, 2]) { flat.p.push(q[i][0], yy[i], q[i][1]); flat.n.push(0, 1, 0); flat.c.push(c.r, c.g, c.b); flat.d.push(0, 1, 0); } };
     const rows = pts.map(([lx, lz], i) => {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
       const rd = roadDist(lx, lz), lift = Math.max(0.035, Math.min(0.14, 0.035 + (rd - 2.25) * 0.05));
-      const eL = 1.45 + (hash(i, 1) - 0.5) * 0.5, eR = 1.45 + (hash(i, 2) - 0.5) * 0.5, cw = 0.32 + hash(i, 3) * 0.16;
+      const eL = 1.65 + (hash(i, 1) - 0.5) * 0.55, eR = 1.65 + (hash(i, 2) - 0.5) * 0.55, cw = 0.3 + hash(i, 3) * 0.18;
       const grassy = i > 3 && rd > 4.5 ? 1 : 0;   // the crown is worn bare near the house and where it meets the road
-      const o = [-eL, -0.95, -cw, cw, 0.95, eR].map((u) => [lx + nx * u, lz + nz * u]);
+      const o = [-eL, -0.85, -cw, cw, 0.85, eR].map((u) => [lx + nx * u, lz + nz * u]);
       return { o, lift, grassy, rd };
     });
     for (let i = 0; i < rows.length - 1; i++) {

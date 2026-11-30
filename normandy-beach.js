@@ -81,8 +81,8 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const roadD = (x, z) => water.road.q(x, z, 12).d;
   // beach from where the bank clears the bridge (> 6.5 m from the road axis) for ~20 m along the bank
   let sN = sc + DIR * 4; while (Math.abs(sN - sc) < 30) { const w = W(sN, hw + 1); if (roadD(w.x, w.z) > 6.5) break; sN += DIR * 0.5; }
-  const LEN = 20, s0 = Math.min(sN, sN + DIR * LEN), s1 = s0 + LEN;
-  const width = (s) => { const t = (s - s0) / LEN; return 0.4 + 2.5 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t))), 0.8) * (0.85 + 0.3 * Math.sin(s * 0.9)); };
+  const LEN = 24, s0 = Math.min(sN, sN + DIR * LEN), s1 = s0 + LEN;
+  const width = (s) => { const t = (s - s0) / LEN; return 0.6 + 3.4 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t))), 0.8) * (0.85 + 0.3 * Math.sin(s * 0.9)); };
   const a0 = hw - 0.25;                                  // starts under the water so the foam laps onto it
   const sand = new Acc(), solid = new Acc(), rocks = new Acc();
   const C = { apron: 0xd8cfb8, apron2: 0xc9bfa5, wet: 0xa89c86, peb: [0xe4ddcc, 0xcfc6b2, 0xb8ae99, 0x9f9786, 0xd9cdb4, 0x8f8a80], rock: [0x9b968c, 0x8a857c, 0xa9a397],
