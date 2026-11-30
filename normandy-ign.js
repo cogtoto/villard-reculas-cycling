@@ -3,6 +3,7 @@
 // side lanes. Buildings / landmarks / cars live in normandy-ign-build.js.
 // Everything is merged per 600 m tile; nothing is fetched at ride time.
 import * as THREE from 'three';
+import { addRiverBeach } from './normandy-beach.js';
 import { toonMat, makeOutline, setCentroidOutlineDir } from './normandy-toon.js';
 
 const R = 6371000;
@@ -395,6 +396,7 @@ float wSliver(vec2 q, vec2 csz, float keep, float seed) {
   const brs = addBridges(scene, water, terrain, grid);
   brs.slice(0, MAXBR).forEach((b, i) => { uBr.value[i].set(b.x, b.z, b.tx, b.tz); uBrL.value[i] = b.len; });
   stats.bridges = brs.length; window._waterBridges = brs;
+  const beach = addRiverBeach(scene, water, terrain, grid, brs); stats.beachTris = beach ? Math.round(beach.tris) : 0;
   stats.ms = Math.round(performance.now() - t0);
   return stats;
 }
