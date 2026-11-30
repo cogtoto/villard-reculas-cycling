@@ -85,13 +85,14 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const width = (s) => { const t = (s - s0) / LEN; return 0.6 + 3.4 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t))), 0.8) * (0.85 + 0.3 * Math.sin(s * 0.9)); };
   const a0 = hw - 0.25;                                  // starts under the water so the foam laps onto it
   const sand = new Acc(), solid = new Acc(), rocks = new Acc();
-  const C = { apron: 0xd8cfb8, apron2: 0xc9bfa5, wet: 0xa89c86, peb: [0xe4ddcc, 0xcfc6b2, 0xb8ae99, 0x9f9786, 0xd9cdb4, 0x8f8a80], rock: [0x9b968c, 0x8a857c, 0xa9a397],
+  const C = { apron: 0xe8dfc6, apron2: 0xd6cbb0, wet: 0xb0a48c, peb: [0xe4ddcc, 0xcfc6b2, 0xb8ae99, 0x9f9786, 0xd9cdb4, 0x8f8a80], rock: [0x9b968c, 0x8a857c, 0xa9a397],
     reed: [0x5d8c37, 0x6f9e40, 0x4f7a2f], cat: 0x6b4a2e, flower: [0xffffff, 0xf6d24b, 0xb98ad8, 0xe0553f, 0xfff6c8], tuft: [0x4f9a3a, 0x63ab42] };
   // pebble apron: a ragged decal following the bank
   const STEP = 0.7;
   let prev = null;
   for (let s = s0 - 1.5; s <= s1 + 1.5 + 1e-6; s += STEP) {
     const ww = Math.max(0.15, width(s)), row = [a0, hw + 0.25, hw + 0.25 + ww * 0.5, hw + 0.25 + ww].map((o, j) => { const w = W(s, o + (j === 3 ? R(-0.25, 0.2) : 0)); return [w.x, groundY(s, o) + (j === 0 ? 0.02 : 0.045), w.z]; });
+    for (const v of row) { const d = roadD(v[0], v[2]); if (d < 3.4) { const q = water.road.q(v[0], v[2], 12); if (q.d > 0.01) { const k2 = 3.4 / q.d; v[0] = q.px + (v[0] - q.px) * k2; v[2] = q.pz + (v[2] - q.pz) * k2; } } }
     if (prev) for (let j = 0; j < 3; j++) {
       const col = j === 0 ? C.wet : (j === 1 ? C.apron2 : C.apron);
       const a = prev[j], b = prev[j + 1], c = row[j + 1], d = row[j];
@@ -106,7 +107,8 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
     const ww = width(s);
     for (let o = hw - 0.15; o <= hw + 0.25 + ww; o += R(0.32, 0.55)) {
       if (rnd() < 0.25) continue;
-      const ss = s + R(-0.2, 0.2), w = W(ss, o), r = R(0.09, 0.24) * (o < hw + 0.5 ? 1.15 : 1);
+      const ss = s + R(-0.2, 0.2), w = W(ss, o), r = R(0.1, 0.27) * (o < hw + 0.5 ? 1.2 : 1);
+      if (roadD(w.x, w.z) < 3.6) continue;
       solid.add(peb, w.x, groundY(ss, o) + r * 0.25, w.z, R(0, 6.28), r * R(1, 1.4), r * R(0.45, 0.7), r, C.peb[Math.floor(rnd() * C.peb.length)], R(-0.15, 0.15));
     }
   }
