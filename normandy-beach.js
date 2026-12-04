@@ -57,7 +57,7 @@ export function addBeachLane(scene, track, terrain) {
   // main-road heading, 140 m before the bridge — still on the straight approach, not on the hook
   let iRef = iX; while (iRef > 1 && cum[iX] - cum[iRef] < 140) iRef--;
   const [rtx, rtz] = heading(iRef);
-  const aligned = (i) => { const [tx, tz] = heading(i); return tx * rtx + tz * rtz > 0.55; };
+  const aligned = (i) => { const [tx, tz] = heading(i); return tx * rtx + tz * rtz > 0.85; };
   // walk back along the aligned tarmac (the bridge and its approach) until the westward hook
   let i1 = iX;
   while (i1 > 1 && cum[iX] - cum[i1] < 120 && aligned(i1)) i1--;
