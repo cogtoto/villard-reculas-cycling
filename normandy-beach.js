@@ -54,15 +54,16 @@ export function addBeachLane(scene, track, terrain) {
   for (let i = 0; i < n; i++) { const d = Math.hypot(pts[i].x - qx, pts[i].z - qz); if (d < best) { best = d; iX = i; } }
   if (best > 80) return null;
   const heading = (i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], L = Math.hypot(b.x - a.x, b.z - a.z) || 1; return [(b.x - a.x) / L, (b.z - a.z) / L]; };
-  // main-road heading, 80 m before the bridge on the approach
-  let iRef = iX; while (iRef > 1 && cum[iX] - cum[iRef] < 80) iRef--;
+  // main-road heading, 140 m before the bridge — still on the straight approach, not on the hook
+  let iRef = iX; while (iRef > 1 && cum[iX] - cum[iRef] < 140) iRef--;
   const [rtx, rtz] = heading(iRef);
   const aligned = (i) => { const [tx, tz] = heading(i); return tx * rtx + tz * rtz > 0.55; };
-  let i0 = iX, i1 = iX;
-  while (i0 > 1 && cum[iX] - cum[i0] < 120 && !aligned(i0)) i0--;
-  while (i0 < iX && aligned(i0)) i0++;
-  while (i1 < n - 1 && cum[i1] - cum[iX] < 20 && !aligned(i1)) i1++;
-  while (i1 > i0 && aligned(i1)) i1--;
+  // skip the last ~30 m of aligned tarmac leading onto the bridge, then walk back through the hook
+  let i1 = iX;
+  while (i1 > 1 && cum[iX] - cum[i1] < 30 && aligned(i1)) i1--;
+  let i0 = i1;
+  while (i0 > 1 && cum[iX] - cum[i0] < 130 && !aligned(i0)) i0--;
+  while (i0 < i1 && aligned(i0)) i0++;
   // ~1.4 m of overlap onto the tarmac at each end, so the join is a clean butt, not a gap
   const step = (i, dir, m) => { let d = 0, j = i; while (j + dir >= 0 && j + dir < n && d < m) { d += Math.hypot(pts[j + dir].x - pts[j].x, pts[j + dir].z - pts[j].z); j += dir; } return j; };
   i0 = step(i0, -1, 1.4); i1 = step(i1, 1, 1.4);
