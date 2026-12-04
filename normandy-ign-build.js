@@ -493,7 +493,7 @@ export function addIGNLandmarks(world, ign, terrain) {
         // and the town square you look at the west gable, so a tower there is hidden behind
         // the 43 m nave and the houses of the block. The west end faces the square: put the
         // tower there, slightly taller, so the bell tower reads from the street through Broglie.
-        Object.assign(o, { wall: LCOL.grison, towerWall: LCOL.grison, trim: LCOL.stone, bichrome: true, aisles: true, apse: true, towerX: -l.L / 2 + 3.2, towerH: 20, spireH: 9, spire: 'square' });
+        Object.assign(o, { wall: LCOL.grison, towerWall: LCOL.grison, trim: LCOL.stone, bichrome: true, aisles: true, apse: true, towerX: -l.L / 2 + 3.2, towerH: 24, spireH: 12, spire: 'square' });
       }
       else if (/Quentin/.test(name)) Object.assign(o, { aisles: true, towerX: -l.L / 2 + 3.2, towerH: 13, spireH: 14, spire: 'oct' });
       else if (vil === 'Grand-Camp') Object.assign(o, { towerX: -l.L / 2 + 3, towerH: 14, spireH: 15, spire: 'corneville', buttressTower: true, turret: true, annex: true });
