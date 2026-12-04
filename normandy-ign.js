@@ -3,6 +3,7 @@
 // side lanes. Buildings / landmarks / cars live in normandy-ign-build.js.
 // Everything is merged per 600 m tile; nothing is fetched at ride time.
 import * as THREE from 'three';
+import { addRiverBeach } from './normandy-beach.js';
 import { toonMat, makeOutline, setCentroidOutlineDir } from './normandy-toon.js';
 
 const R = 6371000;
@@ -190,8 +191,8 @@ export function prepareWater(ign, track, demAt) {
 // grid: { heightAt(x,z) (post-carve), uv(x,z) -> [u,v], landMat }
 export function addWater(scene, water, terrain, grid, opts = {}) {
   const TILE = 600, tiles = new Map();
-  const T = (x, z, kind) => { const k = `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`; let t = tiles.get(k); if (!t) tiles.set(k, t = {}); return t[kind] || (t[kind] = { p: [], n: [], uv: [], c: [], f: [], idx: [] }); };
-  const stats = { stripTris: 0, waterTris: 0, bridges: 0, lakes: 0 };
+  const T = (x, z, kind) => { const k = `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`; let t = tiles.get(k); if (!t) tiles.set(k, t = {}); return t[kind] || (t[kind] = { p: [], n: [], uv: [], f: [], e: [], idx: [] }); };
+  const stats = { stripTris: 0, waterTris: 0, bridges: 0, lakes: 0 }, t0 = performance.now();
   // --- valley strips (land refinement, same field texture as the terrain)
   for (const L of water.lines) {
     const hw = L.w / 2, W = L.main ? hw + 40 : L.w >= 6 ? hw + 30 : hw + 16;
@@ -228,63 +229,162 @@ export function addWater(scene, water, terrain, grid, opts = {}) {
       stats.stripTris += (i1 - i0) * (cols - 1) * 2;
     }
   }
-  // --- water ribbons (vertex colour: deep middle, light edges, foam line; aFlow for the animated streaks)
-  const deep = new THREE.Color(0x3d93c9), mid = new THREE.Color(0x5db3dc), edge = new THREE.Color(0x9ad6ea), foam = new THREE.Color(0xeefaff);
+  // --- water ribbons. Painted in the shader (no vertex colours):
+  //   aFlow = (metres along the line, metres across from the centre line)
+  //   aEdge = (0 at the bank .. 1 mid-stream, metres to the bank, flow speed m/s)
   for (const L of water.lines) {
-    const hw = L.w / 2, n = L.pts.length;
-    const across = [-1, -0.93, -0.55, 0, 0.55, 0.93, 1], ac = [foam, edge, mid, deep, mid, edge, foam];
+    const hw = L.w / 2, n = L.pts.length, R = hw + 0.35, spd = L.main ? 0.55 : L.w >= 6 ? 0.65 : 0.8;
+    const across = [-1, -0.93, -0.8, -0.55, 0, 0.55, 0.8, 0.93, 1];
     for (let i0 = 0; i0 < n - 1; i0 += 24) {
       const i1 = Math.min(n - 1, i0 + 24), m = L.pts[(i0 + i1) >> 1], B = T(m.x, m.z, 'water'), base = B.p.length / 3;
       for (let i = i0; i <= i1; i++) {
         const a = L.pts[Math.max(0, i - 1)], b = L.pts[Math.min(n - 1, i + 1)];
         let tx = b.x - a.x, tz = b.z - a.z; const Ln = Math.hypot(tx, tz) || 1; tx /= Ln; tz /= Ln;
         const p = L.pts[i], y = p.y + (L.main ? 0.02 : 0);
-        across.forEach((u, j) => { const o = u * (hw + 0.35); B.p.push(p.x - tz * o, y, p.z + tx * o); B.c.push(ac[j].r, ac[j].g, ac[j].b); B.f.push(p.s, u); });
+        for (const u of across) { const o = u * R; B.p.push(p.x - tz * o, y, p.z + tx * o); B.f.push(p.s, o); B.e.push(1 - Math.abs(u), (1 - Math.abs(u)) * R, spd); }
         if (i < i1) for (let c = 0; c < across.length - 1; c++) { const k = base + (i - i0) * across.length + c; B.idx.push(k, k + 1, k + across.length, k + 1, k + across.length + 1, k + across.length); }
       }
       stats.waterTris += (i1 - i0) * (across.length - 1) * 2;
     }
   }
-  // --- lakes: flat polygons, a bit wider than the IGN outline (the shore is where the terrain meets the water)
-  for (const lk of water.lakes) {
-    const sh = new THREE.Shape(lk.poly.map(([x, z]) => new THREE.Vector2(x, -z)));
-    const g = new THREE.ShapeGeometry(sh, 2); const pos = g.attributes.position;
-    // inflate from the centroid by ~5 m
-    const B = T(lk.c[0], lk.c[1], 'water'), base = B.p.length / 3;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = -pos.getY(i), dx = x - lk.c[0], dz = z - lk.c[1], L = Math.hypot(dx, dz) || 1;
-      B.p.push(x + dx / L * 5, lk.level, z + dz / L * 5); const c = L > 25 ? deep : mid; B.c.push(c.r, c.g, c.b); B.f.push(x * 0.7, z * 0.05);
+  // --- lakes / ponds: a regular grid over the outline inflated by ~5 m (the shore is where the terrain meets the
+  // water), so every vertex carries its distance to the IGN shore for the painted edge bands and foam
+  const segD = (poly, x, z) => { let d = Infinity; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [ax, az] = poly[j], [bx, bz] = poly[i]; const vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1; const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L2)); d = Math.min(d, Math.hypot(x - ax - vx * t, z - az - vz * t)); } return d; };
+  // ponds are often smaller than the 30 m terrain grid, so they are draped on the rendered ground (exact
+  // triangle height) inside the IGN outline: the shore is the outline itself, and the painted foam/rim sit on it
+  const clipRect = (poly, x0, z0, x1, z1) => {
+    let out = poly;
+    for (const [ax, sgn, v] of [[0, 1, x0], [0, -1, x1], [1, 1, z0], [1, -1, z1]]) {
+      const inp = out; out = []; if (!inp.length) break;
+      for (let i = 0; i < inp.length; i++) {
+        const P = inp[i], Q = inp[(i + 1) % inp.length], pin = (P[ax] - v) * sgn >= 0, qin = (Q[ax] - v) * sgn >= 0;
+        if (pin) out.push(P);
+        if (pin !== qin) { const t = (v - P[ax]) / (Q[ax] - P[ax]); out.push([P[0] + (Q[0] - P[0]) * t, P[1] + (Q[1] - P[1]) * t]); }
+      }
     }
-    const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) B.idx.push(base + ix[i], base + ix[i + 2], base + ix[i + 1]);
+    return out;
+  };
+  const yAt = grid.heightTri || grid.heightAt;
+  const tL = performance.now();
+  for (const lk of water.lakes) {
+    const poly = lk.poly, xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]);
+    const x0 = Math.min(...xs), z0 = Math.min(...zs), x1 = Math.max(...xs), z1 = Math.max(...zs);
+    const S = (x1 - x0) * (z1 - z0) > 40000 ? 4 : 2.5;
+    const nx = Math.ceil((x1 - x0) / S), nz = Math.ceil((z1 - z0) / S);
+    const B = T(lk.c[0], lk.c[1], 'water');
+    // signed distance to the shore on the grid nodes, computed once
+    const NX = nx + 1, din = new Float32Array(NX * (nz + 1)); let dMax = 1;
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) { const x = x0 + i * S, z = z0 + j * S, d = segD(poly, x, z) * (pointInPoly(poly, x, z) ? 1 : -1); din[j * NX + i] = d; if (d > dMax) dMax = d; }
+    const vmap = new Map();
+    const vert = (x, z, d) => {
+      const key = `${x.toFixed(2)},${z.toFixed(2)}`; let v = vmap.get(key); if (v != null) return v;
+      if (d == null) d = segD(poly, x, z);
+      v = B.p.length / 3; vmap.set(key, v);
+      B.p.push(x, yAt(x, z) + 0.1, z); B.f.push(x * 0.8 + z * 0.6, -x * 0.6 + z * 0.8);
+      B.e.push(Math.min(1, d / Math.min(12, dMax * 0.75 + 0.5)), d, 0.12); return v;
+    };
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const cx0 = x0 + i * S, cz0 = z0 + j * S, cx1 = cx0 + S, cz1 = cz0 + S;
+      const k00 = j * NX + i, k10 = k00 + 1, k01 = k00 + NX, k11 = k01 + 1, lim = S * 0.71;
+      if (din[k00] > lim && din[k10] > lim && din[k01] > lim && din[k11] > lim) {
+        const a = vert(cx0, cz0, din[k00]), b = vert(cx1, cz0, din[k10]), c = vert(cx0, cz1, din[k01]), d = vert(cx1, cz1, din[k11]);
+        B.idx.push(a, c, b, b, c, d); stats.waterTris += 2; continue;
+      }
+      if (din[k00] < -S && din[k10] < -S && din[k01] < -S && din[k11] < -S) continue;   // well outside
+      const cl = clipRect(poly, cx0, cz0, cx1, cz1); if (cl.length < 3) continue;
+      const tris = THREE.ShapeUtils.triangulateShape(cl.map(([x, z]) => new THREE.Vector2(x, z)), []);
+      const ids = cl.map(([x, z]) => { const onCell = Math.abs(x - cx0) < 1e-6 || Math.abs(x - cx1) < 1e-6 || Math.abs(z - cz0) < 1e-6 || Math.abs(z - cz1) < 1e-6; return vert(x, z, onCell ? null : 0); });
+      for (const [p, q, r] of tris) {
+        const [ax, az] = cl[p], [bx, bz] = cl[q], [cx, cz] = cl[r];
+        const cr = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);          // keep the faces pointing up
+        if (Math.abs(cr) < 1e-6) continue;
+        if (cr < 0) B.idx.push(ids[p], ids[q], ids[r]); else B.idx.push(ids[p], ids[r], ids[q]);
+        stats.waterTris++;
+      }
+    }
     stats.lakes++;
   }
-  // --- meshes
-  const uTime = { value: 0 };
-  const waterMat = toonMat({ vertexColors: true });
+  stats.msLakes = Math.round(performance.now() - tL);
+  // --- meshes: one painterly toon water material (flat bands, drifting foam slivers, bank + bridge foam)
+  const uTime = { value: 0 }, MAXBR = 8, uBr = { value: Array.from({ length: MAXBR }, () => new THREE.Vector4(1e6, 1e6, 1, 0)) }, uBrL = { value: new Array(MAXBR).fill(0) };
+  const waterMat = toonMat({ color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   waterMat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = uTime;
-    sh.vertexShader = 'attribute vec2 aFlow;\nvarying vec2 vFlow;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlow = aFlow;');
-    sh.fragmentShader = 'uniform float uTime;\nvarying vec2 vFlow;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-  float lf = vFlow.y * 3.0 + 3.0, lane = floor(lf), lp = fract(lf);
-  float ph = fract(sin(lane * 12.9898 + 3.7) * 43758.5453);
-  float st = fract(vFlow.x * (0.022 + ph * 0.012) - uTime * (0.12 + ph * 0.07) + ph * 7.0);
-  float k = smoothstep(0.3, 0.42, lp) * (1.0 - smoothstep(0.58, 0.7, lp)) * smoothstep(0.0, 0.06, st) * (1.0 - smoothstep(0.22, 0.34, st)) * step(abs(vFlow.y), 0.75) * step(0.4, ph);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.97, 1.0), k * 0.6);`);
+    sh.uniforms.uTime = uTime; sh.uniforms.uBr = uBr; sh.uniforms.uBrL = uBrL;
+    sh.vertexShader = 'attribute vec2 aFlow;\nattribute vec3 aEdge;\nvarying vec2 vFlow;\nvarying vec3 vEdge;\nvarying vec2 vWxz;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlow = aFlow; vEdge = aEdge; vWxz = (modelMatrix * vec4(position, 1.0)).xz;');
+    sh.fragmentShader = `uniform float uTime;\nuniform vec4 uBr[${MAXBR}];\nuniform float uBrL[${MAXBR}];\nvarying vec2 vFlow;\nvarying vec3 vEdge;\nvarying vec2 vWxz;
+float wH(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float wN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wH(i), wH(i + vec2(1.0, 0.0)), f.x), mix(wH(i + vec2(0.0, 1.0)), wH(i + vec2(1.0, 1.0)), f.x), f.y); }
+// one hand-drawn sliver per cell (cell = csz metres along x csz.y across): a tapered, slightly bent stroke
+float wSliver(vec2 q, vec2 csz, float keep, float seed) {
+  float row = floor(q.y / csz.y);
+  q.x += wH(vec2(row, seed)) * csz.x;
+  vec2 id = vec2(floor(q.x / csz.x), row), f = fract(q / csz);
+  float r = wH(id + seed), r2 = wH(id + seed + 17.0), r3 = wH(id + seed + 41.0);
+  if (r > keep) return 0.0;
+  float len = 0.3 + 0.45 * r2, c0 = 0.5 - len * 0.5 + (r3 - 0.5) * (1.0 - len) * 0.9;
+  float t = (f.x - c0) / len; if (t < 0.0 || t > 1.0) return 0.0;
+  float y = f.y - 0.5 - (r3 - 0.5) * 0.35 - sin(t * 3.1416 + r2 * 6.0) * 0.18 * (r2 - 0.5);
+  float th = (0.08 + 0.2 * r3) * pow(sin(t * 3.1416), 0.6) * (0.45 + 0.9 * wN(q * vec2(1.3, 5.0) + seed));
+  return step(abs(y), th);
+}
+` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  {
+    float t = uTime, spd = vEdge.z, s = vFlow.x - t * spd, a = vFlow.y;
+    vec3 cDeep = vec3(0.045, 0.300, 0.345), cMid = vec3(0.090, 0.440, 0.455), cLight = vec3(0.250, 0.640, 0.600);
+    vec3 cFoam = vec3(0.900, 0.950, 0.920), cRim = vec3(0.040, 0.200, 0.230);
+    // bridges: distance to the deck (across the road) and along it
+    float brD = 1e3, brFoam = 0.0;
+    for (int i = 0; i < ${MAXBR}; i++) {
+      vec4 B = uBr[i]; vec2 d = vWxz - B.xy;
+      float along = abs(dot(d, B.zw)), off = abs(dot(d, vec2(-B.w, B.z)));
+      if (along < uBrL[i] * 0.5 + 1.0) brD = min(brD, off);
+    }
+    // flat painted bands, their borders wobbling slowly
+    float wob = wN(vec2(s * 0.09, a * 0.35)) - 0.5, e = vEdge.x + wob * 0.16;
+    vec3 col = e > 0.62 ? cDeep : e > 0.26 ? cMid : cLight;
+    float fw = fwidth(e) * 1.2;
+    float rimB = max(1.0 - smoothstep(0.0, fw, abs(e - 0.62)), 1.0 - smoothstep(0.0, fw, abs(e - 0.26)));
+    col = mix(col, col * 0.86, rimB * 0.55);
+    // highlight strokes (light turquoise) and white foam slivers drifting downstream
+    float near = exp(-max(0.0, brD - 2.7) / 9.0);
+    float hp = wN(vec2(s * 0.16, a * 0.75 + 5.0)) * 0.7 + wN(vec2(s * 0.5, a * 2.2)) * 0.3;
+    col = mix(col, mix(col, cLight, 0.75), step(0.66, hp) * step(0.22, e));
+    float lod = clamp(1.0 - (fwidth(vFlow.x) - 0.5) / 1.3, 0.0, 1.0);   // far away: no strokes (no shimmer), just the bands
+    float hl = lod * wSliver(vec2(s, a + 0.3), vec2(9.0, 1.3), 0.3, 3.0) * step(0.18, e);
+    col = mix(col, mix(cLight, cFoam, 0.3), hl);
+    float fo = lod * wSliver(vec2(s, a), vec2(5.5, 1.2), 0.2 + 0.4 * near, 11.0) * step(0.12, e);
+    col = mix(col, cFoam, fo);
+    // bank: lacy irregular foam band, a dashed second fringe, and a thin dark toon rim at the shore
+    float dm = vEdge.y, bn = wN(vec2(s * 0.55, a * 0.6 + 7.0)), bn2 = wN(vec2(s * 1.7, a * 1.3 + 3.0));
+    float bw = 0.12 + 0.42 * bn * bn;
+    col = mix(col, cFoam, step(dm, bw * (0.45 + 0.9 * bn2)));
+    col = mix(col, cFoam, step(abs(dm - bw - 0.35 - 0.2 * bn2), 0.07) * step(0.55, bn2));
+    col = mix(col, cRim, (1.0 - smoothstep(0.0, 0.12, dm)) * 0.75);
+    // bridge: broken foam lines along both faces of the deck, where the stream meets the stones
+    if (brD < 7.0) {
+      float g = brD - 2.75, n1 = wN(vec2(vWxz.x + vWxz.y, t * 0.6) * 0.9);
+      float n2 = wN(vec2(vWxz.x - vWxz.y, t * 0.4) * 2.3);
+      col = mix(col, cFoam, step(g, 0.1 + 0.7 * n1 * n2 * 2.0) * step(-0.25, g) * step(0.3, n2));
+      col = mix(col, cFoam, step(abs(g - 1.1 - 0.5 * n1), 0.08 + 0.06 * n1) * step(0.45, wN(vec2(vWxz.y * 1.3, vWxz.x * 1.3 - t))));
+    }
+    diffuseColor.rgb = col;
+  }`);
   };
-  waterMat.customProgramCacheKey = () => 'toonWater';
+  waterMat.customProgramCacheKey = () => 'toonWaterAbeto';
   const chunks = [];
   for (const t of tiles.values()) for (const [kind, A] of Object.entries(t)) {
     if (!A.p.length) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(A.p, 3));
     if (kind === 'strip') g.setAttribute('uv', new THREE.Float32BufferAttribute(A.uv, 2));
-    else { g.setAttribute('color', new THREE.Float32BufferAttribute(A.c, 3)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(A.f, 2)); }
-    g.setIndex(A.idx); g.computeVertexNormals();
-    if (kind === 'water') { const nn = g.attributes.normal; for (let i = 0; i < nn.count; i++) nn.setXYZ(i, 0, 1, 0); }
+    else { g.setAttribute('aFlow', new THREE.Float32BufferAttribute(A.f, 2)); g.setAttribute('aEdge', new THREE.Float32BufferAttribute(A.e, 3)); }
+    g.setIndex(A.idx);
+    if (kind === 'water') g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(A.p.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    else g.computeVertexNormals();
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, kind === 'strip' ? grid.stripMat : waterMat);
     mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
-    if (kind === 'water') { mesh.renderOrder = 1; mesh.onBeforeRender = () => { uTime.value = performance.now() / 1000; }; }
+    if (kind === 'water') { mesh.renderOrder = 1; mesh.onBeforeRender = () => { uTime.value = window._waterT ?? (performance.now() / 1000) % 3600; }; }
     scene.add(mesh);
     chunks.push({ mesh, far: kind === 'strip' ? 2600 : 2200, center: g.boundingSphere.center, radius: g.boundingSphere.radius });
   }
@@ -293,7 +393,11 @@ export function addWater(scene, water, terrain, grid, opts = {}) {
     for (const ch of chunks) ch.mesh.visible = Math.max(0, Math.hypot(ch.center.x - cp.x, ch.center.z - cp.z) - ch.radius) < ch.far;
   });
   stats.meshes = chunks.length;
-  stats.bridges = addBridges(scene, water, terrain, grid);
+  const brs = addBridges(scene, water, terrain, grid);
+  brs.slice(0, MAXBR).forEach((b, i) => { uBr.value[i].set(b.x, b.z, b.tx, b.tz); uBrL.value[i] = b.len; });
+  stats.bridges = brs.length; window._waterBridges = brs;
+  const beach = addRiverBeach(scene, water, terrain, grid, brs); stats.beachTris = beach ? Math.round(beach.tris) : 0;
+  stats.ms = Math.round(performance.now() - t0);
   return stats;
 }
 
@@ -307,7 +411,7 @@ function addBridges(scene, water, terrain, grid) {
     for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); N.push(n.getX(i), n.getY(i), n.getZ(i)); C.push(col.r, col.g, col.b); const dx = p.getX(i) - ctr.x, dy = p.getY(i) - ctr.y, dz = p.getZ(i) - ctr.z, L = Math.hypot(dx, dy, dz) || 1; D.push(dx / L, dy / L, dz / L); }
   };
   const done = [];
-  let count = 0;
+  const out = [];
   for (const L of water.lines) {
     if (!L.main) continue;
     for (const c of L.crossings) {
@@ -352,15 +456,15 @@ function addBridges(scene, water, terrain, grid) {
         }
         for (const k of [0, 8]) addGeo(new THREE.BoxGeometry(0.72, 1.3, 0.72), cap, M(sx * 2.95, top[k][1] + 0.62, top[k][0]));
       }
-      count++;
+      out.push({ x: cx, z: cz, tx, tz, len });
     }
   }
-  if (!P.length) return 0;
+  if (!P.length) return out;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('outlineDir', new THREE.Float32BufferAttribute(D, 3));
   const mesh = new THREE.Mesh(g, toonMat({ vertexColors: true })); mesh.castShadow = true; mesh.receiveShadow = true;
   scene.add(mesh); scene.add(makeOutline(mesh));
   void setCentroidOutlineDir;
-  return count;
+  return out;
 }

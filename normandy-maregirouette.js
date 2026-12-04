@@ -501,8 +501,37 @@ export function addMareGirouette(scene, track, terrain) {
   }
   for (let lx = -15.2; lx < 12.2; lx += 0.9) { if (roadClear(lx, 25.3, 4.4)) squash(g, R(0.62, 0.78), lx, gy(lx, 25.3) + 0.55, 25.3 + R(-0.08, 0.08), lx % 1.8 < 0.9 ? C.hedge2 : C.shrub, 1.15, 0.95, 0.9, 0); }
   quad(flat, [[-9.7, ZF + 0.05], [9.3, ZF + 0.05], [9.3, FENCE_Z], [-9.7, FENCE_Z]], C.gravel, 0.13);
-  const pathLine = [[9.7, 1.6], [12.7, 4.2], [13.6, 9], [13.9, 15], [13.9, 22], [13.7, 28], [13.6, 34]].filter(([lx, lz]) => roadClear(lx, lz, 3.6));
-  strip(flat, pathLine, 2.6, C.gravel, 0.14, C.gravel2);
+  // earthy dirt track (~30 m) from the house to the road: two brown wheel ruts, a grass crown, ragged edges,
+  // tufts along the sides. It stops at the tarmac edge and sinks to a few cm there, so the road stays on top.
+  {
+    const ctrl = [[9.7, 1.6], [12.7, 4.2], [13.6, 9], [13.9, 15], [13.9, 22], [13.7, 28], [13.6, 34], [13.6, 40]];
+    const line = [];
+    for (let i = 0; i < ctrl.length - 1; i++) { const [ax, az] = ctrl[i], [bx, bz] = ctrl[i + 1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 0.8)); for (let k = 0; k < n; k++) line.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
+    const roadDist = (lx, lz) => { const w = W2(lx, lz); return terrain.distTo(w.x, w.z); };
+    let end = line.findIndex(([lx, lz]) => roadDist(lx, lz) < 2.25); if (end < 0) end = line.length;
+    const pts = line.slice(0, end);
+    const dirt = 0xb98f62, rut = 0x9a7149, crown = 0x8cc75c, edgeG = 0x9bcf63;
+    const hash = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+    const qd = (q, col, lifts) => { const c = new THREE.Color(col), yy = q.map(([lx, lz], j) => gy(lx, lz) + lifts[j]); for (const i of [0, 2, 1, 0, 3, 2]) { flat.p.push(q[i][0], yy[i], q[i][1]); flat.n.push(0, 1, 0); flat.c.push(c.r, c.g, c.b); flat.d.push(0, 1, 0); } };
+    const rows = pts.map(([lx, lz], i) => {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+      const rd = roadDist(lx, lz), lift = Math.max(0.035, Math.min(0.14, 0.035 + (rd - 2.25) * 0.05));
+      const eL = 1.65 + (hash(i, 1) - 0.5) * 0.55, eR = 1.65 + (hash(i, 2) - 0.5) * 0.55, cw = 0.3 + hash(i, 3) * 0.18;
+      const grassy = i > 3 && rd > 4.5 ? 1 : 0;   // the crown is worn bare near the house and where it meets the road
+      const o = [-eL, -0.85, -cw, cw, 0.85, eR].map((u) => [lx + nx * u, lz + nz * u]);
+      return { o, lift, grassy, rd };
+    });
+    for (let i = 0; i < rows.length - 1; i++) {
+      const A = rows[i], B2 = rows[i + 1], lf = [A.lift, B2.lift, B2.lift, A.lift];
+      const cols = [dirt, rut, A.grassy && B2.grassy ? crown : dirt, rut, dirt];
+      for (let j = 0; j < 5; j++) qd([A.o[j], B2.o[j], B2.o[j + 1], A.o[j + 1]], cols[j], lf);   // faces up (strip() winds these the other way)
+    }
+    // grass tufts on both ragged edges (not near the tarmac)
+    rows.forEach((r, i) => {
+      if (i % 2 || r.rd < 3.6) return;
+      for (const [j, sgn] of [[0, -1], [5, 1]]) { if (hash(i, 7 + j) < 0.35) continue; const [lx, lz] = r.o[j]; squash(tiny, R(0.16, 0.26), lx, gy(lx, lz) + 0.12, lz, hash(i, j) < 0.5 ? edgeG : C.shrub3, 1.2, 0.7, 1.1, 0); void sgn; }
+    });
+  }
   // curved flower bed in the lawn (evening photo, foreground)
   const bed = []; for (let i = 0; i <= 14; i++) { const t = i / 14, ang = Math.PI * (0.92 - 0.8 * t); bed.push([-3.5 + Math.cos(ang) * 8.5, 9.8 + Math.sin(ang) * 5.2]); }
   strip(flat, bed, (t) => 0.8 + 2.2 * Math.sin(Math.PI * Math.min(1, t * 1.1)), C.soil, 0.15);

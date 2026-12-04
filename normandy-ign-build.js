@@ -479,14 +479,22 @@ export function addIGNLandmarks(world, ign, terrain) {
     let gMin = Infinity, gMax = -Infinity;
     for (const [lx, lz] of poly) { const g = terrain.heightAt(cx + ex[0] * lx + ez[0] * lz, cz + ex[1] * lx + ez[1] * lz); gMin = Math.min(gMin, g); gMax = Math.max(gMax, g); }
     gMin = Math.min(gMin, terrain.heightAt(cx, cz));
-    const base = gMin + Math.min(0.6, gMax - gMin) - 0.1;
+    let base = gMin + Math.min(0.6, gMax - gMin) - 0.1;
+    // churches should sit with the square, not in a DEM hollow below the street
+    if (l.k === 'C' && terrain.roadQ) { const rq = terrain.roadQ.q(cx, cz, 80); if (rq && rq.d < 80 && base < rq.y - 0.5) base = rq.y - 0.5; }
     let parts, info = { name: l.name || (l.k === 'K' ? `Château (${l.near})` : `Tour (${l.near})`), k: l.k, x: Math.round(cx), z: Math.round(cz), dRoute: l.dRoute };
     if (l.k === 'C') {
       const name = l.name || '', vil = l.near || '';
       let towerX = -l.L / 2 + 3;
       if (l.bell) { const [bx, bz] = toXZ(l.bell[0], l.bell[1]); towerX = toLocal(bx, bz)[0]; }
       const o = { wall: LCOL.stone, trim: LCOL.stoneWarm, roof: LCOL.slate, towerX, towerH: 15, spireH: 12, spire: 'square', apse: false, clock: true };
-      if (vil === 'Broglie') Object.assign(o, { wall: LCOL.grison, towerWall: LCOL.grison, trim: LCOL.stone, bichrome: true, aisles: true, apse: true, towerH: 18, spireH: 7, spire: 'square' });
+      if (vil === 'Broglie') {
+        // The IGN "bell" point sits on the chevet (~6 m east of the centroid). From the road
+        // and the town square you look at the west gable, so a tower there is hidden behind
+        // the 43 m nave and the houses of the block. The west end faces the square: put the
+        // tower there, slightly taller, so the bell tower reads from the street through Broglie.
+        Object.assign(o, { wall: LCOL.grison, towerWall: LCOL.grison, trim: LCOL.stone, bichrome: true, aisles: true, apse: true, towerX: -l.L / 2 + 3.2, towerH: 24, spireH: 12, spire: 'square' });
+      }
       else if (/Quentin/.test(name)) Object.assign(o, { aisles: true, towerX: -l.L / 2 + 3.2, towerH: 13, spireH: 14, spire: 'oct' });
       else if (vil === 'Grand-Camp') Object.assign(o, { towerX: -l.L / 2 + 3, towerH: 14, spireH: 15, spire: 'corneville', buttressTower: true, turret: true, annex: true });
       parts = makeChurch(l.L, Math.max(l.W, 8), clamp(l.h || 8, 7, 10.5), o);
@@ -521,6 +529,14 @@ export function addIGNLandmarks(world, ign, terrain) {
     bake.add(parts.b, cx, base, cz, a, 'big'); if (plinth.p.length) bake.add(plinth, cx, base, cz, a, 'big');
     bake.add(parts.det, cx, base, cz, a, 'big');
     addHouse({ x: cx, z: cz, r: Math.hypot(l.L, l.W) / 2 + 2, type: l.k === 'C' ? 'church' : 'chateau', y: base, rot: a, w: l.L, d: l.W, h: 12 });
+    // keep the west parvis (the opening from the west facade toward the square) clear of hedges and trees
+    if (l.k === 'C') {
+      for (let t = 3; t <= 22; t += 4.5) {
+        const x = cx - ex[0] * (l.L / 2 + t), z = cz - ex[1] * (l.L / 2 + t);
+        if (terrain.distTo(x, z) < 3.6) break;
+        addHouse({ x, z, r: 7, type: 'reserved', parvis: true });
+      }
+    }
     out.push(info);
   }
   // churchyards: low walls along the IGN polygon, rows of grave stones and crosses

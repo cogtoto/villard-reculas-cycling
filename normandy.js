@@ -140,6 +140,15 @@ export function buildNormandyTerrain(scene, track, dem, ign = null) {
     const fx = gx - i, fz = gz - j, Y = (a, b) => pos.getY(b * (SX + 1) + a);
     return (Y(i, j) * (1 - fx) + Y(i + 1, j) * fx) * (1 - fz) + (Y(i, j + 1) * (1 - fx) + Y(i + 1, j + 1) * fx) * fz;
   };
+  // exact height of the rendered grid triangles (PlaneGeometry split along the (i, j+1)-(i+1, j) diagonal)
+  const heightTri = (x, z) => {
+    const x0 = c.x - W / 2, z0 = c.z - H / 2;
+    const gx = ((x - x0) / W) * SX, gz = ((z - z0) / H) * SZ;
+    const i = Math.max(0, Math.min(SX - 1, Math.floor(gx))), j = Math.max(0, Math.min(SZ - 1, Math.floor(gz)));
+    const fx = gx - i, fz = gz - j, Y = (a, b) => pos.getY(b * (SX + 1) + a);
+    if (fx + fz <= 1) return Y(i, j) + (Y(i + 1, j) - Y(i, j)) * fx + (Y(i, j + 1) - Y(i, j)) * fz;
+    return Y(i + 1, j + 1) + (Y(i, j + 1) - Y(i + 1, j + 1)) * (1 - fx) + (Y(i + 1, j) - Y(i + 1, j + 1)) * (1 - fz);
+  };
   const naturalAt = (x, z) => {
     const x0 = c.x - W / 2, z0 = c.z - H / 2, gx = ((x - x0) / W) * SX, gz = ((z - z0) / H) * SZ;
     const i = Math.max(0, Math.min(SX - 1, Math.floor(gx))), j = Math.max(0, Math.min(SZ - 1, Math.floor(gz))), fx = gx - i, fz = gz - j, Y = (a, b) => natY[b * (SX + 1) + a];
@@ -187,7 +196,7 @@ export function buildNormandyTerrain(scene, track, dem, ign = null) {
   const classify = (x, z) => {
     if (Math.hypot(x - start.x, z - start.z) < 180 + vnoise(x * 0.01, z * 0.01) * 60) return 'village';
     if (distTo(x, z) < 8) return 'roadside';
-    if (water) { const wd = water.wetDist(x, z); if (wd < 0) return 'water'; if (wd < 6.5) return 'riverbank'; }
+    if (water) { const wd = water.wetDist(x, z); if (wd < 6.5) return 'riverbank'; } // the water meshes paint the water: a blue texel (~8 m) would only bleed a blurry blue halo onto the banks
     if (hedgeAt(x, z) && distTo(x, z) > 12) return 'hedgerow';
     if (orchardMask(x, z)) return 'orchard';
     const [pcx, pcz] = parcelId(x, z), pn = hash(pcx, pcz);
@@ -257,7 +266,7 @@ export function buildNormandyTerrain(scene, track, dem, ign = null) {
   if (localStorage.getItem('vv.debug') === '1') window._nIGN = { toXZ: T.toXZ, terrain: T, water, waterAt: (x, z) => { const l = water && water.levelAt(x, z); return l == null ? -1e9 : l; } };
   if (water) {
     const x0 = c.x - W / 2, z0 = c.z - H / 2;
-    const grid = { heightAt, natural: naturalAt, uv: (x, z) => [(x - x0) / W, 1 - (z - z0) / H],
+    const grid = { heightAt, heightTri, natural: naturalAt, uv: (x, z) => [(x - x0) / W, 1 - (z - z0) / H],
       stripMat: toonMat({ map: fieldTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }) };
     water.stats.render = addWater(scene, water, T, grid);
     console.log('IGN water:', JSON.stringify(water.stats));
