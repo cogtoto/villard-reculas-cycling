@@ -44,8 +44,9 @@ const SQDI = [0.579052, 49.049359];
 
 
 // The GPX briefly turns west into the side lane just before the Saint-Quentin bridge (the open
-// entrance to the meadow and the beach on the IGN orthophoto). Cover that hook with an earth-
-// and-pebble track that sits flush on the tarmac and joins it cleanly at both ends.
+// entrance to the meadow and the beach on the IGN orthophoto). Cover only the westward spur —
+// after the right-hand bend, as on the IGN ortho — with an earth-and-pebble track that sits
+// flush on the tarmac and joins it cleanly. Tarmac is kept through the bend and the merge.
 export function addBeachLane(scene, track, terrain, water = null) {
   if (!track || !track.pts) return null;
   const { pts, cum } = track, n = pts.length;
@@ -65,9 +66,16 @@ export function addBeachLane(scene, track, terrain, water = null) {
   let i0 = i1;
   while (i0 > 1 && cum[iX] - cum[i0] < 160 && !aligned(i0)) i0--;
   while (i0 < i1 && aligned(i0)) i0++;
-  // ~1.4 m of overlap onto the tarmac at each end, so the join is a clean butt, not a gap
+  // IGN ortho: the side road is a westward spur that leaves only after the right-hand
+  // bend. Keep tarmac through the turn (and on the merge back onto the bridge approach);
+  // the earth track covers just the spur, where heading is clearly off the main road.
+  const onSpur = (i) => { const [tx, tz] = heading(i); return tx * rtx + tz * rtz < 0.4; };
+  while (i0 < i1 && !onSpur(i0)) i0++;
+  while (i1 > i0 && !onSpur(i1)) i1--;
+  // short flush taper onto the side-road tarmac, never back through the main-road bend
   const step = (i, dir, m) => { let d = 0, j = i; while (j + dir >= 0 && j + dir < n && d < m) { d += Math.hypot(pts[j + dir].x - pts[j].x, pts[j + dir].z - pts[j].z); j += dir; } return j; };
-  i0 = step(i0, -1, 1.4); i1 = step(i1, 1, 1.4);
+  const soft = (i, dir, m) => { const j = step(i, dir, m); const [tx, tz] = heading(j); return tx * rtx + tz * rtz > 0.7 ? i : j; };
+  i0 = soft(i0, -1, 0.8); i1 = soft(i1, 1, 0.8);
   if (i1 - i0 < 4) return null;
   // One surface over the union of both legs of the hook (they run ~1 m apart, out and back), built
   // as a fine grid clipped to a soft field, so the two legs never z-fight. Normal depth test, a few
@@ -232,6 +240,83 @@ export function addBeachLane(scene, track, terrain, water = null) {
   return info;
 }
 
+
+// Real calvaire at the Saint-Quentin junction (monvillagenormand.fr n° 2270159;
+// 49.049767, 0.578504). Visible as a square pad and a long shadow on the IGN ortho,
+// on the grass island inside the fork — not in OSM (no wayside_cross / man_made=cross
+// in this box). Wooden cross on a stepped stone plinth, with a simple verdigris Christ,
+// facing the main road. Abeto / toon, outlined, cheap. Off the tarmac.
+const SQDI_CROSS = [0.578504, 49.049767];
+
+export function addSqdiCalvaire(scene, terrain, track = null) {
+  if (!terrain || !terrain.toXZ) return null;
+  let [x, z] = terrain.toXZ(SQDI_CROSS[0], SQDI_CROSS[1]);
+  // stay off the road: if the projection lands a little close, nudge onto the grass island
+  const near = (xx, zz) => {
+    if (!track || !track.pts) return { x: xx, z: zz, d: terrain.distTo ? terrain.distTo(xx, zz) : 99, nx: 0, nz: 0, i: -1 };
+    let iN = 0, best = 1e9;
+    for (let i = 0; i < track.pts.length; i++) { const d = Math.hypot(track.pts[i].x - xx, track.pts[i].z - zz); if (d < best) { best = d; iN = i; } }
+    const p = track.pts[iN], dx = xx - p.x, dz = zz - p.z, L = Math.hypot(dx, dz) || 1;
+    return { x: xx, z: zz, d: best, nx: dx / L, nz: dz / L, i: iN };
+  };
+  let q = near(x, z);
+  if (q.d < 4.2) { x += q.nx * (4.2 - q.d); z += q.nz * (4.2 - q.d); q = near(x, z); }
+  // face the main road so the corpus is readable from the ride camera
+  let yaw = 0;
+  if (q.i >= 0) yaw = Math.atan2(track.pts[q.i].x - x, track.pts[q.i].z - z);
+  const y0 = (terrain.heightAt ? terrain.heightAt(x, z) : 0) - 0.04;
+  const acc = new Acc();
+  const box = (w, h, d, lx, ly, lz, col, ry = 0, tilt = 0) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = x + lx * c + lz * s, wz = z - lx * s + lz * c;
+    acc.add(new THREE.BoxGeometry(w, h, d), wx, y0 + ly, wz, yaw + ry, 1, 1, 1, col, tilt);
+  };
+  const sph = (r, lx, ly, lz, col, sy = 1) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = x + lx * c + lz * s, wz = z - lx * s + lz * c;
+    acc.add(new THREE.SphereGeometry(r, 6, 5), wx, y0 + ly, wz, yaw, 1, sy, 1, col);
+  };
+  const ST = 0xcfc8bc, STD = 0xb3ab9c, STL = 0xe4dfd3, WD = 0x6b4530, WDD = 0x543624, VR = 0x6e9084, VRD = 0x56786e, CL = 0x89a79c, INRI = 0xe8e0cc;
+  // three granite steps + pedestal with a moulded cap (as on the real calvaire)
+  box(2.15, 0.26, 2.15, 0, 0.13, 0, STD);
+  box(1.70, 0.22, 1.70, 0, 0.37, 0, ST);
+  box(1.32, 0.18, 1.32, 0, 0.57, 0, ST);
+  box(0.88, 1.08, 0.76, 0, 1.20, 0, STL);
+  box(1.02, 0.11, 0.90, 0, 1.79, 0, ST);
+  box(0.92, 0.08, 0.80, 0, 1.88, 0, STL);
+  // wooden cross (post + arms), about 4.3 m above the cap — total height ~6.2 m
+  box(0.20, 4.35, 0.16, 0, 4.10, 0, WD);
+  box(1.90, 0.18, 0.16, 0, 5.42, 0, WDD);
+  box(0.36, 0.16, 0.05, 0, 5.88, 0.12, INRI);                  // INRI scroll
+  box(0.30, 0.07, 0.16, 0, 3.52, 0.04, WDD);                    // suppedaneum
+  // simple toon Christ in verdigris, in front of the timber, head slightly dropped
+  sph(0.13, 0.04, 5.18, 0.16, VR, 1.15);
+  box(0.16, 0.08, 0.14, 0.04, 5.05, 0.16, VRD);                 // neck / beard mass
+  box(0.28, 0.55, 0.15, 0, 4.62, 0.16, VR);                      // torso
+  box(0.70, 0.11, 0.11, -0.55, 5.22, 0.16, VR, 0, -0.18);        // left arm (his right)
+  box(0.70, 0.11, 0.11,  0.55, 5.22, 0.16, VR, 0,  0.18);        // right arm
+  box(0.10, 0.08, 0.08, -0.92, 5.38, 0.16, VRD);                 // hands
+  box(0.10, 0.08, 0.08,  0.92, 5.38, 0.16, VRD);
+  box(0.34, 0.20, 0.18, 0, 4.28, 0.18, CL);                      // loincloth
+  box(0.14, 0.22, 0.16, -0.12, 4.18, 0.22, CL, 0, 0.25);         // cloth flaps
+  box(0.14, 0.22, 0.16,  0.12, 4.16, 0.22, CL, 0, -0.2);
+  box(0.12, 0.42, 0.11, -0.07, 3.92, 0.16, VR, 0, 0.12);         // thighs
+  box(0.12, 0.42, 0.11,  0.07, 3.92, 0.16, VR, 0, -0.12);
+  box(0.11, 0.28, 0.10, -0.05, 3.64, 0.15, VR);
+  box(0.11, 0.28, 0.10,  0.05, 3.64, 0.15, VR);
+  box(0.20, 0.07, 0.10, 0, 3.50, 0.16, VRD);                     // feet
+  const mat = toonMat({ vertexColors: true });
+  const m = acc.mesh(mat); m.castShadow = true; m.receiveShadow = true; m.updateMatrix();
+  const ol = makeOutline(m); ol.matrixAutoUpdate = false; ol.updateMatrix();
+  const grp = new THREE.Group(); grp.add(m, ol); scene.add(grp);
+  (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(x - cam.position.x, z - cam.position.z) < 900; });
+  terrain.reserved = terrain.reserved || [];
+  terrain.reserved.push({ x, z, r: 3.6, calvaire: true });
+  const info = { lon: SQDI_CROSS[0], lat: SQDI_CROSS[1], x: +x.toFixed(2), z: +z.toFixed(2), y: +y0.toFixed(2), dRoad: +q.d.toFixed(2), yaw: +yaw.toFixed(3), tris: Math.round(acc.tris), source: 'monvillagenormand.fr #2270159 + IGN ortho' };
+  window._sqdiCross = info;
+  return info;
+}
+
 export function addRiverBeach(scene, water, terrain, grid, bridges) {
   if (!water || !water.toXZ || !bridges || !bridges.length) return null;
   const [qx, qz] = water.toXZ(SQDI[0], SQDI[1]);
@@ -340,6 +425,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) < 900; });
   const info = { x: c.x, z: c.z, s0, s1, side, tris: sand.tris + solid.tris + rocks.tris * 2 };
   info.lane = addBeachLane(scene, terrain._track, terrain, water);
+  info.calvaire = addSqdiCalvaire(scene, terrain, terrain._track);
   if (info.lane) info.tris += info.lane.tris;
   window._riverBeach = info;
   return info;
