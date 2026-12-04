@@ -107,29 +107,44 @@ export function addBeachLane(scene, track, terrain, water = null) {
   const mix = (a, b, t) => { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
   const rgb = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
   const K = Object.fromEntries(Object.entries(C).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, rgb(v)]));
-  // The hook sits up to ~5 m above the river meadow (the grid is carved down to the water by the bridge).
-  // Ground it with a grassy bank under its edges: gentle on the field side, near-vertical near the water so it
-  // never spreads over the beach, and never over the channel itself.
+  // The hook sits a few metres above the carved river meadow. Soften that drop into a gentle,
+  // continuous grassy slope (about 1:5) from the lane edge down to the visible land — the refined
+  // valley / beach back and the natural field — never the underwater carved grid, and never over
+  // the channel. The slope settles onto the grass behind the pebble beach so the beach stays open
+  // from the road.
   const wet = (x, z) => (water && water.wetDist ? water.wetDist(x, z) : 99);
-  const groundLow = (x, z) => terrain.heightAt(x, z);
+  const landY = (x, z) => {
+    const g = terrain.heightAt(x, z), nat = terrain.naturalAt ? terrain.naturalAt(x, z) : g;
+    if (!water || !water.valley) return Math.max(g, nat);
+    const v = water.valley(x, z), wd = wet(x, z);
+    if (wd < 18) return Math.max(g + 0.03, Math.min(v, nat + 0.2));   // visible bank / strip, not the carve
+    return Math.max(g, nat);
+  };
   const laneY = (r, lng) => r.y + ROAD_Y_LIFT + 0.016 + 0.016 * Math.min(1, Math.max(0, lng) / 1.5);   // ~3 cm on the hook, ~1.6 cm at the joins
-  const slopeK = (x, z) => { const w = wet(x, z), t = Math.max(0, Math.min(1, (14 - w) / 7)); return 1.15 + 3.35 * t * t * (3 - 2 * t); }; // steepens smoothly toward the water
+  const MARGIN = 2.2;   // stop on the grass behind the pebble apron, short of the water
+  const GRADE = 0.2;    // 1:5, ~11°
   const surf = (x, z) => {
     const fd = field(x, z), { r, f, lng } = fd;
-    if (f >= 0) return { ...fd, y: laneY(r, lng), bank: false };
-    return { ...fd, y: laneY(r, 0) + slopeK(x, z) * f, bank: true };
+    const ly = laneY(r, f >= 0 ? lng : 0);
+    if (f >= 0) return { ...fd, y: ly, bank: false };
+    const gY = landY(x, z) + 0.04, wd = wet(x, z);
+    const raw = ly + GRADE * f;                                      // gentle linear drop from the lane edge
+    // in the last few metres before the beach / water, ease the rest of the way onto the land so there is no step
+    const near = 1 - Math.max(0, Math.min(1, (wd - MARGIN) / 5));
+    const y = raw * (1 - near * near) + gY * (near * near);
+    return { ...fd, y: Math.max(gY, y), bank: true };
   };
   const clipF = (x, z) => {
     const S = surf(x, z);
     if (!S.bank) return S.f + 0.001;
-    if (wet(x, z) < 0.4) return -1;
-    return S.y - groundLow(x, z);
+    return wet(x, z) - MARGIN;                                       // field side is bounded by the grid pad
   };
   const vert = (x, z) => {
     const S = surf(x, z), { r, lng } = S;
     if (S.bank) {
-      let c = mix(K.bankG, K.bankD, (vn(x * 0.6 + 7, z * 0.6) - 0.3) * 1.4);
-      const st = (slopeK(x, z) - 1.15) / 3.35; if (st > 0.4 && vn(x * 1.3, z * 1.3) > 0.55) c = mix(c, K.scar, 0.7 * st);   // earthy scars on the steep river-side face
+      const t = Math.max(0, Math.min(1, -S.f / 14));
+      let c = mix(K.verge, K.bankG, 0.35 + 0.5 * t);
+      c = mix(c, K.bankD, (vn(x * 0.45 + 7, z * 0.45) - 0.4) * 0.9);
       return { p: [x, S.y, z], c };
     }
     const e = RAD(x, z) - r.d;
@@ -145,8 +160,8 @@ export function addBeachLane(scene, track, terrain, water = null) {
   // grid over the hook, clipped to field >= 0 (Sutherland-Hodgman on each triangle)
   let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
   for (let i = i0; i <= i1; i++) { bx0 = Math.min(bx0, pts[i].x); bx1 = Math.max(bx1, pts[i].x); bz0 = Math.min(bz0, pts[i].z); bz1 = Math.max(bz1, pts[i].z); }
-  bx0 -= 8.5; bx1 += 8.5; bz0 -= 8.5; bz1 += 8.5;
-  const CELL = 0.4, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
+  bx0 -= 22; bx1 += 22; bz0 -= 22; bz1 += 22;
+  const CELL = 0.5, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
   const F = new Float32Array((NX + 1) * (NZ + 1));
   for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) F[j * (NX + 1) + i] = clipF(bx0 + i * CELL, bz0 + j * CELL);
   const emit = (poly) => {
@@ -189,10 +204,12 @@ export function addBeachLane(scene, track, terrain, water = null) {
   }
   // grass tufts on the soft outer edge (never on the tarmac width)
   const tuftG = new THREE.ConeGeometry(0.06, 1, 3);
-  for (let k = 0; k < 700; k++) {
-    const x = bx0 + rr() * (bx1 - bx0), z = bz0 + rr() * (bz1 - bz0), { r, f } = field(x, z);
-    if (f < 0 || f > 0.35 || r.d < 2.1 || rr() > 0.5) continue;
-    const h = 0.16 + rr() * 0.2, y = r.y + ROAD_Y_LIFT + 0.02;
+  for (let k = 0; k < 900; k++) {
+    const x = bx0 + rr() * (bx1 - bx0), z = bz0 + rr() * (bz1 - bz0), S = surf(x, z), { r, f } = S;
+    const onShoulder = f >= 0 && f < 0.35 && r.d > 2.1;
+    const onSlope = S.bank && f > -8 && f < 0 && wet(x, z) > MARGIN + 0.4 && rr() < 0.35;
+    if (!(onShoulder || onSlope) || rr() > 0.55) continue;
+    const h = 0.14 + rr() * 0.22, y = S.y;
     for (let b = 0; b < 3; b++) pebs.add(tuftG, x + (rr() - 0.5) * 0.12, y + h / 2, z + (rr() - 0.5) * 0.12, rr() * 6.28, 1, h, 1, C.tuft[Math.floor(rr() * 3)], (rr() - 0.5) * 0.5);
   }
   const dirtMat = toonMat({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -24 });
