@@ -430,7 +430,8 @@ function meshFromB(b, mat, parent, outline = true, outMat = null) {
 
 // ---------------------------------------------------------------- site + garden
 // Sit the existing house model on the real IGN BD TOPO footprint at 4 Chemin du Lys,
-// rotated so the long façade matches the footprint and the front faces the lane.
+// rotated so the long façade matches the footprint and the detailed front (+Z) faces
+// the garden, away from Chemin du Lys (the plainer back faces the lane).
 function chooseSite(track, terrain) {
   const fp = MARE_FOOTPRINT;
   if (!terrain.toXZ) return null;
@@ -447,7 +448,7 @@ function chooseSite(track, terrain) {
     }
   }
   let rot = a;
-  if (tx * ezx + tz * ezz < 0) rot = a + Math.PI;
+  if (tx * ezx + tz * ezz > 0) rot = a + Math.PI;
   let hmin = Infinity, hmax = -Infinity;
   const cs = Math.cos(rot), sn = Math.sin(rot);
   for (const [lx, lz] of [[0, 0], [fp.L / 2, fp.W / 2], [-fp.L / 2, fp.W / 2], [fp.L / 2, -fp.W / 2], [-fp.L / 2, -fp.W / 2]]) {
@@ -468,9 +469,10 @@ export function addMareGirouette(scene, track, terrain) {
   const gy = (lx, lz) => groundW(lx, lz) - base;
   const roadClear = (lx, lz, m = 4.6) => { const w = W2(lx, lz); return terrain.distTo(w.x, w.z) > m; };
 
-  // reserve only the house and its front terrace, so neighbouring IGN houses stay
+  // reserve the house, a narrow grass strip on the chemin side, and the garden terrace
+  // (not the lane itself). Neighbouring IGN houses stay.
   terrain.reserved = terrain.reserved || [];
-  for (let lx = -11; lx <= 11; lx += 5.5) for (let lz = -5; lz <= 6; lz += 5.5) { const w = W2(lx, lz); terrain.reserved.push({ x: w.x, z: w.z, r: 4.2, home: true }); }
+  for (let lx = -11; lx <= 11; lx += 5.5) for (let lz = -5; lz <= 12; lz += 5.5) { const w = W2(lx, lz); terrain.reserved.push({ x: w.x, z: w.z, r: 4.2, home: true }); }
 
   const bake = new Baker(100000);
   const house = buildHouse();
@@ -496,6 +498,9 @@ export function addMareGirouette(scene, track, terrain) {
     quad(flat, [[lx, lz], [lx + 2, lz], [lx + 2, lz + 2], [lx, lz + 2]], (Math.floor((lx + 15) / 2) % 2) ? C.lawn : C.lawn2, 0.1);
   }
   for (let lx = -15.2; lx < 12.2; lx += 0.9) { if (roadClear(lx, 25.3, 4.4)) squash(g, R(0.62, 0.78), lx, gy(lx, 25.3) + 0.55, 25.3 + R(-0.08, 0.08), lx % 1.8 < 0.9 ? C.hedge2 : C.shrub, 1.15, 0.95, 0.9, 0); }
+  // Gravel terrace and garden fence live only on local +Z (the garden). The chemin
+  // side (local -Z) is just the plain back wall meeting grass / the lane verge —
+  // no paved strip, no sidewalk, no grille.
   quad(flat, [[-9.7, ZF + 0.05], [9.3, ZF + 0.05], [9.3, FENCE_Z], [-9.7, FENCE_Z]], C.gravel, 0.13);
   // The invented ~30 m dirt track is gone: the ride now starts on the real Chemin du Lys.
     // curved flower bed in the lawn (evening photo, foreground)
@@ -695,7 +700,7 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
 // garden gate. Arrival shot: from the chase camera, swing round to the façade, then hand over
 // to the ride summary.
 export function homeFinishDistance(home, track, sampleTrack) {
-  const gate = home.local(0, 9); // garden gate, towards Chemin du Lys
+  const gate = home.local(0, -9); // back of the house, towards Chemin du Lys
   let best = { d: track.length, e: Infinity };
   for (let d = Math.max(0, track.length - 700); d <= track.length; d += 2) {
     const p = sampleTrack(track, d).pos, e = Math.hypot(p.x - gate.x, p.z - gate.z);
