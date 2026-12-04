@@ -75,7 +75,12 @@ export function addBeachLane(scene, track, terrain) {
   const hash = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
   const offs = [-hw - edge, -hw - 0.15, -0.45, 0.45, hw + 0.15, hw + edge];
   const colC = [C.verge, C.earth, C.rut, C.earth, C.verge];
-  const yAt = (i) => pts[i].y + ROAD_Y_LIFT + 0.012;
+  // sit a few cm above the tarmac in the middle so the overlay wins the depth test
+  // at grazing ride angles; taper the extra lift down at each end for a flush join
+  const yAt = (i) => {
+    const taper = Math.min(1, (cum[i] - cum[i0]) / 3, (cum[i1] - cum[i]) / 3);
+    return pts[i].y + ROAD_Y_LIFT + 0.008 + 0.06 * taper;
+  };
   const row = (i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
     let tx = b.x - a.x, tz = b.z - a.z; const L = Math.hypot(tx, tz) || 1; tx /= L; tz /= L;
@@ -106,7 +111,7 @@ export function addBeachLane(scene, track, terrain) {
     const o = (1.15 + hash(i, 5) * 0.7) * side, rad = 0.09 + hash(i, 6) * 0.12;
     pebs.add(peb, p.x + nx * o, yAt(i) + rad * 0.22, p.z + nz * o, hash(i, 7) * 6.28, rad * 1.3, rad * 0.45, rad, hash(i, 8) < 0.5 ? C.pebble : C.pebble2, (hash(i, 10) - 0.5) * 0.3);
   }
-  const decalMat = toonMat({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -16 });
+  const decalMat = toonMat({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -24, polygonOffsetUnits: -48 });
   const m = dirt.mesh(decalMat); m.receiveShadow = true; m.renderOrder = 4; m.frustumCulled = false; m.updateMatrix();
   const mp = pebs.mesh(toonMat({ vertexColors: true })); mp.receiveShadow = true; mp.renderOrder = 4; mp.updateMatrix();
   const grp = new THREE.Group(); grp.add(m, mp); scene.add(grp);
