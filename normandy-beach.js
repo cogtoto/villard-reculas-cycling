@@ -123,7 +123,7 @@ export function addBeachLane(scene, track, terrain) {
     if (terrain.heightAt && py - terrain.heightAt(px, pz) > 0.28) continue;
     pebs.add(peb, px, py + rad * 0.22, pz, hash(i, 7) * 6.28, rad * 1.3, rad * 0.45, rad, hash(i, 8) < 0.5 ? C.pebble : C.pebble2, (hash(i, 10) - 0.5) * 0.3);
   }
-  const decalMat = toonMat({ vertexColors: true, depthTest: false, depthWrite: false });
+  const decalMat = toonMat({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   const m = dirt.mesh(decalMat); m.receiveShadow = true; m.renderOrder = 5; m.frustumCulled = false; m.updateMatrix();
   const mp = pebs.mesh(toonMat({ vertexColors: true })); mp.receiveShadow = true; mp.renderOrder = 4; mp.updateMatrix();
   const grp = new THREE.Group(); grp.add(m, mp); scene.add(grp);
