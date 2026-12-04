@@ -117,20 +117,20 @@ export function addBeachLane(scene, track, terrain, water = null) {
     const g = terrain.heightAt(x, z), nat = terrain.naturalAt ? terrain.naturalAt(x, z) : g;
     if (!water || !water.valley) return Math.max(g, nat);
     const v = water.valley(x, z), wd = wet(x, z);
-    // visible ground: refined valley / beach back near the channel, un-carved field further out.
-    // never the underwater carve under the hook.
-    if (wd < 8) return Math.max(v, g + 0.03);
-    return Math.max(nat, g);
+    // Continuous mix: valley / beach back at the apron, un-carved field further out.
+    // Never the underwater carve under the hook, and no step at a wetDist threshold.
+    const u = Math.max(0, Math.min(1, (wd - 2.4) / 9));
+    return Math.max(v, g + 0.03) * (1 - u) + Math.max(nat, g) * u;
   };
   const laneY = (r, lng) => r.y + ROAD_Y_LIFT + 0.016 + 0.016 * Math.min(1, Math.max(0, lng) / 1.5);   // ~3 cm on the hook, ~1.6 cm at the joins
-  const MARGIN = 2.4;   // stop on the grass behind the pebble apron, short of the water
   const GRADE = 0.2;    // 1:5 cap on the field side; river side uses the full gap
+  const margin = (x, z) => 2.4 + 0.45 * (vn(x * 0.55 + 2.1, z * 0.55) - 0.5);  // organic edge on the grass behind the apron
   const surf = (x, z) => {
     const fd = field(x, z), { r, f, lng } = fd;
     const ly = laneY(r, f >= 0 ? lng : 0);
     if (f >= 0) return { ...fd, y: ly, bank: false };
-    const gY = landY(x, z) + 0.03, gone = Math.max(0, -f);
-    const remainWater = Math.max(0.08, wet(x, z) - MARGIN);
+    const gY = landY(x, z) + 0.03, gone = Math.max(0, -f), wd = wet(x, z), m = margin(x, z);
+    const remainWater = Math.max(0.08, wd - m);
     const remainGrade = Math.max(0.08, (ly - gY) / GRADE);
     // River side: span the whole gap so the slope always meets the beach back, as gently as the
     // width allows, at a constant grade. Field side: cap at 1:5 and settle onto the meadow.
@@ -141,9 +141,12 @@ export function addBeachLane(scene, track, terrain, water = null) {
   const clipF = (x, z) => {
     const S = surf(x, z);
     if (!S.bank) return S.f + 0.001;
-    const ly = laneY(S.r, 0), gY = landY(x, z);
-    const maxRun = Math.min(18, Math.max(3, (ly - gY) / GRADE + 2.5));
-    return Math.min(wet(x, z) - MARGIN, maxRun + S.f);
+    const wd = wet(x, z), waterClip = wd - margin(x, z);
+    // On the field, stop once the surface has met the meadow so we do not paint a green sheet over the crops.
+    // Near the river, ignore that and keep going until the water margin.
+    const fieldAmt = Math.max(0, Math.min(1, (wd - 6) / 5));
+    const fieldClip = (S.y - landY(x, z) - 0.12) + (1 - fieldAmt) * 20;
+    return Math.min(waterClip, fieldClip);
   };
   const vert = (x, z) => {
     const S = surf(x, z), { r, lng } = S;
@@ -166,8 +169,8 @@ export function addBeachLane(scene, track, terrain, water = null) {
   // grid over the hook, clipped to field >= 0 (Sutherland-Hodgman on each triangle)
   let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
   for (let i = i0; i <= i1; i++) { bx0 = Math.min(bx0, pts[i].x); bx1 = Math.max(bx1, pts[i].x); bz0 = Math.min(bz0, pts[i].z); bz1 = Math.max(bz1, pts[i].z); }
-  bx0 -= 18; bx1 += 18; bz0 -= 18; bz1 += 18;
-  const CELL = 0.45, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
+  bx0 -= 16; bx1 += 16; bz0 -= 16; bz1 += 16;
+  const CELL = 0.3, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
   const F = new Float32Array((NX + 1) * (NZ + 1));
   for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) F[j * (NX + 1) + i] = clipF(bx0 + i * CELL, bz0 + j * CELL);
   const emit = (poly) => {
@@ -213,7 +216,7 @@ export function addBeachLane(scene, track, terrain, water = null) {
   for (let k = 0; k < 900; k++) {
     const x = bx0 + rr() * (bx1 - bx0), z = bz0 + rr() * (bz1 - bz0), S = surf(x, z), { r, f } = S;
     const onShoulder = f >= 0 && f < 0.35 && r.d > 2.1;
-    const onSlope = S.bank && f > -8 && f < 0 && wet(x, z) > MARGIN + 0.4 && rr() < 0.35;
+    const onSlope = S.bank && f > -8 && f < 0 && wet(x, z) > margin(x, z) + 0.4 && rr() < 0.35;
     if (!(onShoulder || onSlope) || rr() > 0.55) continue;
     const h = 0.14 + rr() * 0.22, y = S.y;
     for (let b = 0; b < 3; b++) pebs.add(tuftG, x + (rr() - 0.5) * 0.12, y + h / 2, z + (rr() - 0.5) * 0.12, rr() * 6.28, 1, h, 1, C.tuft[Math.floor(rr() * 3)], (rr() - 0.5) * 0.5);
