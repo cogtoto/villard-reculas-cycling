@@ -27,6 +27,10 @@ const C = {
   post: 0xd8d4ca, wire: 0x9ea6a8, gateWood: 0x9a9284,
   bench: 0x9b9283, teal: 0x3f9e96, chair: 0xf3f1ea, tableGreen: 0x2f6b50,
   trunk: 0x6e5a48, leaf: 0x5f9f3e, leaf2: 0x8fc45a, leaf3: 0x4b8a38,
+  appleTrunk: 0x6a5344, appleLeaf: 0x5f9a38, appleLeaf2: 0x7eb44a, appleLeaf3: 0x4e862f,
+  appleRed: 0xc43c32, appleRed2: 0xd15a3a, appleGreen: 0x7daa3e,
+  rhodo: 0x24582c, rhodo2: 0x326838, rhodo3: 0x1b4a24,
+  rhodoPink: 0xea7aa8, rhodoPink2: 0xf39dbe, rhodoPink3: 0xd45d92,
   dogTan: 0xbf7a38, dogBlack: 0x2b2522, dogWhite: 0xf6f1e6, dogEar: 0x8a5428, collar: 0x2f5fb0, nose: 0x1d1a19,
 };
 
@@ -330,6 +334,52 @@ function tree(b, x, y, z, h, r, cols) {
   squash(b, r * 0.62, x, y + h * 0.82, z, cols[1], 1, 0.85, 1);
 }
 
+// Low-poly Normandy orchard apple tree: short trunk, rounded spreading crown,
+// a few red and green apples. Merged into the house bakers (no extra draw calls).
+function appleTree(b, tiny, x, y, z, variant = 0) {
+  const s = variant ? 1 : -1;
+  b.cyl(0.13, 0.21, 1.55, 6, x, y + 0.77, z, C.appleTrunk);
+  b.cyl(0.07, 0.10, 0.85, 5, x + 0.22 * s, y + 1.70, z + 0.08, C.appleTrunk, 0, 0, 0.55 * s);
+  b.cyl(0.07, 0.10, 0.80, 5, x - 0.18 * s, y + 1.66, z - 0.12, C.appleTrunk, 0, 0, -0.48 * s);
+  // Rounder, slightly lower crown (detail 1 on the main masses so it reads as a pommier, not a flat hat).
+  squash(b, 1.75, x, y + 2.85, z, C.appleLeaf, 1.12, 0.88, 1.10, 1);
+  squash(b, 1.20, x + 1.00 * s, y + 2.55, z + 0.28, C.appleLeaf2, 1.05, 0.82, 1.02, 1);
+  squash(b, 1.15, x - 0.95 * s, y + 2.62, z - 0.25, C.appleLeaf3, 1.04, 0.82, 1.02, 1);
+  squash(b, 1.00, x + 0.12 * s, y + 3.35, z - 0.12, C.appleLeaf2, 1.0, 0.80, 1.0, 0);
+  squash(b, 0.95, x - 0.45 * s, y + 2.22, z + 0.50, C.appleLeaf, 1.0, 0.78, 1.0, 0);
+  squash(b, 0.85, x + 0.55 * s, y + 2.18, z - 0.45, C.appleLeaf3, 1.0, 0.78, 1.0, 0);
+  // Apples hung outside the crown, mostly on the chemin side (local −Z) and the lower rim.
+  const apples = variant
+    ? [[1.45, 2.00, -1.15, 'r'], [-1.40, 1.95, -1.10, 'g'], [0.25, 1.82, -1.55, 'r'],
+       [1.55, 2.25, -0.55, 'r'], [-1.50, 2.20, -0.50, 'g'], [0.85, 1.88, -1.40, 'r2'],
+       [-0.80, 1.85, -1.45, 'g'], [1.15, 2.45, -1.20, 'r'], [-1.10, 2.40, -1.25, 'r2'],
+       [0.15, 2.10, -1.65, 'g']]
+    : [[-1.45, 2.00, -1.15, 'r'], [1.40, 1.95, -1.10, 'g'], [-0.25, 1.82, -1.55, 'r'],
+       [-1.55, 2.25, -0.55, 'r'], [1.50, 2.20, -0.50, 'g'], [-0.85, 1.88, -1.40, 'r2'],
+       [0.80, 1.85, -1.45, 'g'], [-1.15, 2.45, -1.20, 'r'], [1.10, 2.40, -1.25, 'r2'],
+       [-0.15, 2.10, -1.65, 'g']];
+  const col = { r: C.appleRed, r2: C.appleRed2, g: C.appleGreen };
+  for (const [ax, ay, az, k] of apples) squash(tiny, 0.13, x + ax, y + ay, z + az, col[k], 1.05, 1.15, 1.0, 0);
+}
+
+// Pink rhododendron: dense dark foliage and tight pink trusses, along the wall.
+function rhododendron(b, tiny, x, y, z, s = 1, variant = 0) {
+  const vx = variant % 2 ? 1 : -1;
+  squash(b, 0.70 * s, x, y + 0.58 * s, z, C.rhodo, 1.25, 0.90, 1.15, 0);
+  squash(b, 0.50 * s, x + 0.38 * s * vx, y + 0.78 * s, z + 0.12 * s, C.rhodo2, 1.08, 0.82, 1.02, 0);
+  squash(b, 0.46 * s, x - 0.34 * s * vx, y + 0.70 * s, z - 0.14 * s, C.rhodo3, 1.04, 0.82, 1.02, 0);
+  squash(b, 0.36 * s, x + 0.08 * s * vx, y + 0.95 * s, z + 0.05 * s, C.rhodo2, 1.0, 0.75, 1.0, 0);
+  // Clusters face the chemin (local −Z) and sit slightly proud of the foliage.
+  const pinks = [
+    [0.10 * vx, 1.14, -0.32, C.rhodoPink, 0.20],
+    [0.34 * vx, 0.98, -0.24, C.rhodoPink2, 0.17],
+    [-0.26 * vx, 1.06, -0.30, C.rhodoPink3, 0.18],
+    [0.04, 0.88, -0.38, C.rhodoPink2, 0.15],
+    [-0.12 * vx, 1.22, -0.20, C.rhodoPink, 0.16],
+  ];
+  for (const [px, py, pz, c, r] of pinks) squash(tiny, r * s, x + px * s, y + py * s, z + pz * s, c, 1.15, 0.85, 1.15, 0);
+}
+
 // The beagle: smooth ellipsoid/capsule primitives painted per vertex (white legs, chest, belly, muzzle and
 // tail tip; tan head, ears and flanks; black saddle), merged into three meshes (body, head, tail) so the head
 // can follow the camera and the tail can wag. Built in a frame where +Z is forward and Y is up, feet at y = 0.
@@ -557,7 +607,8 @@ export function addMareGirouette(scene, track, terrain) {
     squash(g, r * 0.45, lx + r * 0.4, y + h * 0.75, lz + r * 0.45, C.shrub3, 1, 0.8, 1);
   }
   for (let lz = -9; lz <= 23; lz += 1.25) { if (!roadClear(-15.6, lz, 6)) continue; squash(g, R(1.05, 1.3), -15.6 + R(-0.2, 0.2), gy(-15.6, lz) + 1.7, lz, lz % 2.5 ? C.hedge : C.hedge2, 1, 1.55, 1); }
-  for (const [lx, lz, h, r, cols] of [[-11, -10, 9, 3.4, [C.leaf, C.leaf2, C.leaf3]], [13.5, -7, 11, 3.0, [C.leaf2, C.leaf, C.leaf3]], [16.5, 2, 8, 2.6, [C.leaf, C.leaf3]], [-18.5, 19, 10, 3.6, [C.leaf3, C.leaf2, C.leaf]], [3, -12, 10, 3.5, [C.leaf, C.leaf2]]]) {
+  // Keep only the garden / gable trees; the chemin side is dressed with pommiers below.
+  for (const [lx, lz, h, r, cols] of [[16.5, 2, 8, 2.6, [C.leaf, C.leaf3]], [-18.5, 19, 10, 3.6, [C.leaf3, C.leaf2, C.leaf]]]) {
     if (roadClear(lx, lz, r + 4)) tree(g, lx, gy(lx, lz), lz, h, r, cols);
   }
   // ---- flower bed planting: irises, ferns, purple columbines, a rose bush
@@ -579,6 +630,22 @@ export function addMareGirouette(scene, track, terrain) {
     const lx = R(-14.5, 12.5), lz = R(FENCE_Z + 0.5, lawnZ1);
     if (!roadClear(lx, lz, 5.6)) continue;
     tiny.box(0.08, 0.03, 0.08, lx, gy(lx, lz) + 0.16, lz, rnd() < 0.9 ? C.daisy : C.yellow);
+  }
+  // Chemin du Lys side (local −Z): two orchard apple trees on the grass between
+  // the back wall and the lane, and pink rhododendrons along the wall base.
+  // No paved strip, no fence. Placed after the garden so its rnd() sequence is unchanged.
+  {
+    const trees = [[-5.3, -8.2, 0], [3.3, -7.9, 1]];
+    for (const [lx, lz, v] of trees) {
+      if (!roadClear(lx, lz, 3.6)) continue;
+      appleTree(g, tiny, lx, gy(lx, lz), lz, v);
+    }
+    let i = 0;
+    for (let lx = -8.2; lx <= 8.25; lx += 1.35) {
+      const lz = -ZF - 0.92 - (i % 2) * 0.14;
+      rhododendron(g, tiny, lx, gy(lx, lz), lz, 0.95 + (i % 3) * 0.06, i);
+      i++;
+    }
   }
   bake.add(g, X, base, Z, rot, 'small');
   bake.add(tiny, X, base, Z, rot, 'tiny');
