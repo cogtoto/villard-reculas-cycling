@@ -80,9 +80,9 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const W = (s, o) => { const q = at(s); return { x: q.x + (-q.tz) * side * o, z: q.z + q.tx * side * o }; };
   const roadD = (x, z) => water.road.q(x, z, 12).d;
   // beach from where the bank clears the bridge (> 6.5 m from the road axis) for ~20 m along the bank
-  let sN = sc + DIR * 4; while (Math.abs(sN - sc) < 30) { const w = W(sN, hw + 1); if (roadD(w.x, w.z) > 6.5) break; sN += DIR * 0.5; }
-  const LEN = 24, s0 = Math.min(sN, sN + DIR * LEN), s1 = s0 + LEN;
-  const width = (s) => { const t = (s - s0) / LEN; return 0.6 + 3.4 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t))), 0.8) * (0.85 + 0.3 * Math.sin(s * 0.9)); };
+  let sN = sc + DIR * 4; while (Math.abs(sN - sc) < 50) { const w = W(sN, hw + 1); if (roadD(w.x, w.z) > 6.5) break; sN += DIR * 0.5; }
+  const LEN = 38, s0 = Math.min(sN, sN + DIR * LEN), s1 = s0 + LEN;
+  const width = (s) => { const t = (s - s0) / LEN; return 0.8 + 4.6 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t))), 0.8) * (0.85 + 0.3 * Math.sin(s * 0.9)); };
   const a0 = hw - 0.25;                                  // starts under the water so the foam laps onto it
   const sand = new Acc(), solid = new Acc(), rocks = new Acc();
   const C = { apron: 0xe8dfc6, apron2: 0xd6cbb0, wet: 0xb0a48c, peb: [0xe4ddcc, 0xcfc6b2, 0xb8ae99, 0x9f9786, 0xd9cdb4, 0x8f8a80], rock: [0x9b968c, 0x8a857c, 0xa9a397],
@@ -103,7 +103,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   }
   // rounded pebbles (flattened icospheres), some half in the water at the foam line
   const peb = new THREE.IcosahedronGeometry(1, 0);
-  for (let s = s0 - 1; s <= s1 + 1; s += 0.42) {
+  for (let s = s0 - 1; s <= s1 + 1; s += 0.38) {
     const ww = width(s);
     for (let o = hw - 0.15; o <= hw + 0.25 + ww; o += R(0.32, 0.55)) {
       if (rnd() < 0.25) continue;
@@ -119,7 +119,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   }
   // reed clumps at the waterline, both ends of the beach
   const reedG = new THREE.ConeGeometry(0.045, 1, 3), catG = new THREE.CylinderGeometry(0.05, 0.05, 0.22, 5);
-  for (const [sc0, n] of [[s0 - 2.2, 16], [s1 + 2.4, 20], [s1 + 5, 12]]) for (let i = 0; i < n; i++) {
+  for (const [sc0, n] of [[s0 - 2.2, 18], [s1 + 2.4, 24], [s1 + 6, 16]]) for (let i = 0; i < n; i++) {
     const s = sc0 + R(-1.3, 1.3), o = hw + R(-0.5, 0.6), w = W(s, o), h = R(0.9, 1.7), y = groundY(s, o);
     if (roadD(w.x, w.z) < 5) continue;
     const yaw = R(0, 6.28), lean = R(-0.18, 0.18), wl = at(s).y;
@@ -128,7 +128,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   }
   // wildflowers + grass tufts on the slope between the pebbles and the meadow
   const fl = new THREE.OctahedronGeometry(1, 0), tuft = new THREE.ConeGeometry(0.16, 0.38, 4);
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 130; i++) {
     const s = R(s0 - 2, s1 + 3), o = hw + 0.35 + width(s) + R(0.3, 5.5), w = W(s, o);
     if (roadD(w.x, w.z) < 4.2) continue;
     const y = groundY(s, o);
@@ -144,7 +144,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const grp = new THREE.Group(); grp.add(mSand, mSolid, mRock, ol); scene.add(grp);
   // keep generated trees / hedges / houses off the beach and its slope
   terrain.reserved = terrain.reserved || [];
-  for (let s = s0 - 3; s <= s1 + 3; s += 4) for (const o of [hw + 1.5, hw + 5]) { const w = W(s, o); terrain.reserved.push({ x: w.x, z: w.z, r: 3.2, beach: true }); }
+  for (let s = s0 - 4; s <= s1 + 4; s += 4) for (const o of [hw + 1.5, hw + 5, hw + 8]) { const w = W(s, o); terrain.reserved.push({ x: w.x, z: w.z, r: 3.6, beach: true }); }
   const c = W((s0 + s1) / 2, hw + 1.5);
   (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) < 900; });
   const info = { x: c.x, z: c.z, s0, s1, side, tris: sand.tris + solid.tris + rocks.tris * 2 };
