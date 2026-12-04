@@ -71,15 +71,15 @@ export function addBeachLane(scene, track, terrain) {
   if (i1 - i0 < 4) return null;
   const dirt = new Acc(), pebs = new Acc();
   const C = { earth: 0xb98f62, rut: 0x8e6a44, pebble: 0xd7cdb4, pebble2: 0xc4b79a, verge: 0x8ec65c };
-  const hw = 2.05, edge = 0.85; // covers the 4 m tarmac and the grass verges on this hook
+  const hw = 2.05, edge = 0.35; // tarmac plus a modest verge — do not overhang the river bank
   const hash = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
-  const offs = [-hw - edge, -hw - 0.15, -0.45, 0.45, hw + 0.15, hw + edge];
+  const offs = [-hw - edge, -hw - 0.12, -0.45, 0.45, hw + 0.12, hw + edge];
   const colC = [C.verge, C.earth, C.rut, C.earth, C.verge];
-  // sit a few cm above the tarmac in the middle so the overlay wins the depth test
+  // a few cm above the tarmac in the middle so the overlay wins the depth test
   // at grazing ride angles; taper the extra lift down at each end for a flush join
   const yAt = (i) => {
     const taper = Math.min(1, (cum[i] - cum[i0]) / 3, (cum[i1] - cum[i]) / 3);
-    return pts[i].y + ROAD_Y_LIFT + 0.008 + 0.06 * taper;
+    return pts[i].y + ROAD_Y_LIFT + 0.008 + 0.035 * taper;
   };
   const row = (i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
@@ -87,9 +87,19 @@ export function addBeachLane(scene, track, terrain) {
     const nx = -tz, nz = tx, p = pts[i], y = yAt(i);
     const d0 = cum[i] - cum[i0], d1 = cum[i1] - cum[i], taper = Math.min(1, d0 / 3, d1 / 3);
     return offs.map((o, k) => {
-      const jitter = (k === 0 ? -(hash(i, 1) * 0.22) : k === 5 ? hash(i, 2) * 0.22 : 0) * taper;
-      const oo = o * (0.4 + 0.6 * taper) + jitter;
-      return [p.x + nx * oo, y, p.z + nz * oo];
+      const jitter = (k === 0 ? -(hash(i, 1) * 0.16) : k === 5 ? hash(i, 2) * 0.16 : 0) * taper;
+      let oo = o * (0.45 + 0.55 * taper) + jitter;
+      let x = p.x + nx * oo, z = p.z + nz * oo;
+      // pull the verge in if it would hover over the beach or the river
+      if (terrain.heightAt) {
+        let yg = terrain.heightAt(x, z), guard = 0;
+        while (Math.abs(oo) > hw && y - yg > 0.28 && guard++ < 8) {
+          oo *= 0.82;
+          x = p.x + nx * oo; z = p.z + nz * oo;
+          yg = terrain.heightAt(x, z);
+        }
+      }
+      return [x, y, z];
     });
   };
   let prev = null;
@@ -109,9 +119,11 @@ export function addBeachLane(scene, track, terrain) {
     let tx = b.x - a.x, tz = b.z - a.z; const L = Math.hypot(tx, tz) || 1; tx /= L; tz /= L;
     const nx = -tz, nz = tx, p = pts[i], side = hash(i, 4) < 0.5 ? -1 : 1;
     const o = (1.15 + hash(i, 5) * 0.7) * side, rad = 0.09 + hash(i, 6) * 0.12;
-    pebs.add(peb, p.x + nx * o, yAt(i) + rad * 0.22, p.z + nz * o, hash(i, 7) * 6.28, rad * 1.3, rad * 0.45, rad, hash(i, 8) < 0.5 ? C.pebble : C.pebble2, (hash(i, 10) - 0.5) * 0.3);
+    const px = p.x + nx * o, pz = p.z + nz * o, py = yAt(i);
+    if (terrain.heightAt && py - terrain.heightAt(px, pz) > 0.28) continue;
+    pebs.add(peb, px, py + rad * 0.22, pz, hash(i, 7) * 6.28, rad * 1.3, rad * 0.45, rad, hash(i, 8) < 0.5 ? C.pebble : C.pebble2, (hash(i, 10) - 0.5) * 0.3);
   }
-  const decalMat = toonMat({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -24, polygonOffsetUnits: -48 });
+  const decalMat = toonMat({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -24, polygonOffsetUnits: -48 });
   const m = dirt.mesh(decalMat); m.receiveShadow = true; m.renderOrder = 4; m.frustumCulled = false; m.updateMatrix();
   const mp = pebs.mesh(toonMat({ vertexColors: true })); mp.receiveShadow = true; mp.renderOrder = 4; mp.updateMatrix();
   const grp = new THREE.Group(); grp.add(m, mp); scene.add(grp);
