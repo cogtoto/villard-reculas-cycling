@@ -46,7 +46,7 @@ const SQDI = [0.579052, 49.049359];
 // The GPX briefly turns west into the side lane just before the Saint-Quentin bridge (the open
 // entrance to the meadow and the beach on the IGN orthophoto). Cover that hook with an earth-
 // and-pebble track that sits flush on the tarmac and joins it cleanly at both ends.
-export function addBeachLane(scene, track, terrain) {
+export function addBeachLane(scene, track, terrain, water = null) {
   if (!track || !track.pts) return null;
   const { pts, cum } = track, n = pts.length;
   const [qx, qz] = terrain.toXZ ? terrain.toXZ(SQDI[0], SQDI[1]) : [Infinity, Infinity];
@@ -69,67 +69,139 @@ export function addBeachLane(scene, track, terrain) {
   const step = (i, dir, m) => { let d = 0, j = i; while (j + dir >= 0 && j + dir < n && d < m) { d += Math.hypot(pts[j + dir].x - pts[j].x, pts[j + dir].z - pts[j].z); j += dir; } return j; };
   i0 = step(i0, -1, 1.4); i1 = step(i1, 1, 1.4);
   if (i1 - i0 < 4) return null;
+  // One surface over the union of both legs of the hook (they run ~1 m apart, out and back), built
+  // as a fine grid clipped to a soft field, so the two legs never z-fight. Normal depth test, a few
+  // cm above the tarmac, kept inside the road + verge ribbons (±2.9 m) so it never hangs over the
+  // beach or the river. Painted earth tones, ruts, gravel specks, real pebbles and grass tufts.
   const dirt = new Acc(), pebs = new Acc();
-  const C = { earth: 0xb98f62, rut: 0x8e6a44, pebble: 0xd7cdb4, pebble2: 0xc4b79a, verge: 0x8ec65c };
-  const hw = 2.05, edge = 0.35; // tarmac plus a modest verge — do not overhang the river bank
+  const C = { earth: 0xb48a5c, earthL: 0xcaa878, earthD: 0x977049, rut: 0x7f5d3c, dust: 0xd3bd92, speck: 0xe4dac2,
+    pebble: [0xe4ddcc, 0xcfc6b2, 0xb8ae99, 0x9f9786, 0xd9cdb4], verge: 0x86c457, grass: 0x7fbf4f, bankG: 0x7dbd4c, bankD: 0x5f9e3a, scar: 0x9a7650, tuft: [0x5f9e3a, 0x74b347, 0x8ccb57] };
   const hash = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
-  const offs = [-hw - edge, -hw - 0.12, -0.45, 0.45, hw + 0.12, hw + edge];
-  const colC = [C.verge, C.earth, C.rut, C.earth, C.verge];
-  // a few cm above the tarmac in the middle so the overlay wins the depth test
-  // at grazing ride angles; taper the extra lift down at each end for a flush join
-  const yAt = (i) => {
-    const taper = Math.min(1, (cum[i] - cum[i0]) / 3, (cum[i1] - cum[i]) / 3);
-    return pts[i].y + ROAD_Y_LIFT + 0.008 + 0.035 * taper;
-  };
-  const row = (i) => {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
-    let tx = b.x - a.x, tz = b.z - a.z; const L = Math.hypot(tx, tz) || 1; tx /= L; tz /= L;
-    const nx = -tz, nz = tx, p = pts[i], y = yAt(i);
-    const d0 = cum[i] - cum[i0], d1 = cum[i1] - cum[i], taper = Math.min(1, d0 / 3, d1 / 3);
-    return offs.map((o, k) => {
-      const jitter = (k === 0 ? -(hash(i, 1) * 0.16) : k === 5 ? hash(i, 2) * 0.16 : 0) * taper;
-      let oo = o * (0.45 + 0.55 * taper) + jitter;
-      let x = p.x + nx * oo, z = p.z + nz * oo;
-      // pull the verge in if it would hover over the beach or the river
-      if (terrain.heightAt) {
-        let yg = terrain.heightAt(x, z), guard = 0;
-        while (Math.abs(oo) > hw && y - yg > 0.28 && guard++ < 8) {
-          oo *= 0.82;
-          x = p.x + nx * oo; z = p.z + nz * oo;
-          yg = terrain.heightAt(x, z);
-        }
-      }
-      return [x, y, z];
-    });
-  };
-  let prev = null;
-  for (let i = i0; i <= i1; i++) {
-    const r = row(i);
-    if (prev) for (let j = 0; j < 5; j++) {
-      const a = prev[j], b = prev[j + 1], c = r[j + 1], d = r[j], col = (j === 2 && hash(i, 9) > 0.55) ? C.pebble : colC[j];
-      dirt.tri(a, d, c, col); dirt.tri(a, c, b, col);
+  const h2 = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+  const vn = (x, z) => { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+    return (h2(xi, zi) * (1 - sx) + h2(xi + 1, zi) * sx) * (1 - sz) + (h2(xi, zi + 1) * (1 - sx) + h2(xi + 1, zi + 1) * sx) * sz; };
+  const segs = [];
+  for (let i = i0; i < i1; i++) { const a = pts[i], b = pts[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z) || 1e-6; segs.push({ a, b, len, s0: cum[i], first: i === i0, last: i === i1 - 1 }); }
+  const sA = cum[i0], sB = cum[i1];
+  // hairpin tip: the hook point farthest from the chord between the two joins
+  let iTip = i0, dTip = -1;
+  { const A = pts[i0], B = pts[i1], cx = B.x - A.x, cz = B.z - A.z, cl = Math.hypot(cx, cz) || 1;
+    for (let i = i0; i <= i1; i++) { const d = Math.abs((pts[i].x - A.x) * cz - (pts[i].z - A.z) * cx) / cl; if (d > dTip) { dTip = d; iTip = i; } } }
+  const tip = pts[iTip];
+  const q = (x, z) => {
+    let d = 1e9, along = 0, yN = 0, yMax = -1e9;
+    for (const g of segs) {
+      const ex = g.b.x - g.a.x, ez = g.b.z - g.a.z; let t = ((x - g.a.x) * ex + (z - g.a.z) * ez) / (g.len * g.len);
+      t = Math.min(g.last ? 9 : 1, Math.max(g.first ? -9 : 0, t));
+      const px = g.a.x + ex * t, pz = g.a.z + ez * t, dd = Math.hypot(x - px, z - pz), tc = Math.min(1, Math.max(0, t)), y = g.a.y + (g.b.y - g.a.y) * tc;
+      if (dd < d) { d = dd; along = g.s0 + t * g.len; yN = y; }
+      if (dd < 2.9 && y > yMax) yMax = y;
     }
-    prev = r;
+    return { d, along, y: yMax > -1e8 ? yMax : yN };
+  };
+  const RAD = (x, z) => 2.95 + 0.3 * vn(x * 0.7 + 3.1, z * 0.7);                      // ragged outer edge: covers the whole verge ribbon (±2.9 m)
+  const field = (x, z) => {
+    const r = q(x, z), lng = Math.min(r.along - (sA + 0.15 + 0.55 * vn(x * 1.1, z * 1.1)), (sB - 0.15 - 0.55 * vn(x * 1.1 + 9, z * 1.1)) - r.along);
+    return { r, f: Math.min(RAD(x, z) - r.d, lng), lng };
+  };
+  const mix = (a, b, t) => { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+  const rgb = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
+  const K = Object.fromEntries(Object.entries(C).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, rgb(v)]));
+  // The hook sits up to ~5 m above the river meadow (the grid is carved down to the water by the bridge).
+  // Ground it with a grassy bank under its edges: gentle on the field side, near-vertical near the water so it
+  // never spreads over the beach, and never over the channel itself.
+  const wet = (x, z) => (water && water.wetDist ? water.wetDist(x, z) : 99);
+  const groundLow = (x, z) => terrain.heightAt(x, z);
+  const laneY = (r, lng) => r.y + ROAD_Y_LIFT + 0.016 + 0.016 * Math.min(1, Math.max(0, lng) / 1.5);   // ~3 cm on the hook, ~1.6 cm at the joins
+  const slopeK = (x, z) => { const w = wet(x, z), t = Math.max(0, Math.min(1, (14 - w) / 7)); return 1.15 + 3.35 * t * t * (3 - 2 * t); }; // steepens smoothly toward the water
+  const surf = (x, z) => {
+    const fd = field(x, z), { r, f, lng } = fd;
+    if (f >= 0) return { ...fd, y: laneY(r, lng), bank: false };
+    return { ...fd, y: laneY(r, 0) + slopeK(x, z) * f, bank: true };
+  };
+  const clipF = (x, z) => {
+    const S = surf(x, z);
+    if (!S.bank) return S.f + 0.001;
+    if (wet(x, z) < 0.4) return -1;
+    return S.y - groundLow(x, z);
+  };
+  const vert = (x, z) => {
+    const S = surf(x, z), { r, lng } = S;
+    if (S.bank) {
+      let c = mix(K.bankG, K.bankD, (vn(x * 0.6 + 7, z * 0.6) - 0.3) * 1.4);
+      const st = (slopeK(x, z) - 1.15) / 3.35; if (st > 0.4 && vn(x * 1.3, z * 1.3) > 0.55) c = mix(c, K.scar, 0.7 * st);   // earthy scars on the steep river-side face
+      return { p: [x, S.y, z], c };
+    }
+    const e = RAD(x, z) - r.d;
+    let c = mix(K.earth, K.earthL, (vn(x * 0.4, z * 0.4) - 0.4) * 1.3);
+    c = mix(c, K.earthD, (vn(x * 0.7 + 5, z * 0.7) - 0.62) * 2.0);
+    const dr = Math.abs(r.d - 0.8); if (dr < 0.28) c = mix(c, K.rut, (1 - dr / 0.28) * 0.75);   // two worn wheel ruts
+    const dt = Math.hypot(x - tip.x, z - tip.z);
+    if (dt < 6 && r.d > 0.9 && vn(x * 1.4 + 2, z * 1.4) > 0.5) c = mix(c, K.grass, (1 - dt / 6) * 0.9); // the tip fades into the meadow
+    if (lng < 1.2) c = mix(c, K.dust, (1 - Math.max(0, lng) / 1.2) * 0.55);           // dusty spill where it meets the tarmac
+    if (r.d > 2.05) c = mix(c, K.verge, Math.min(1, (r.d - 2.05) / 0.45 + (e < 0.3 ? 0.3 : 0))); // grassy shoulder over the verge
+    return { p: [x, S.y, z], c };
+  };
+  // grid over the hook, clipped to field >= 0 (Sutherland-Hodgman on each triangle)
+  let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
+  for (let i = i0; i <= i1; i++) { bx0 = Math.min(bx0, pts[i].x); bx1 = Math.max(bx1, pts[i].x); bz0 = Math.min(bz0, pts[i].z); bz1 = Math.max(bz1, pts[i].z); }
+  bx0 -= 8.5; bx1 += 8.5; bz0 -= 8.5; bz1 += 8.5;
+  const CELL = 0.4, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
+  const F = new Float32Array((NX + 1) * (NZ + 1));
+  for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) F[j * (NX + 1) + i] = clipF(bx0 + i * CELL, bz0 + j * CELL);
+  const emit = (poly) => {
+    const V = poly.map(([x, z]) => vert(x, z));
+    for (let k = 1; k < V.length - 1; k++) {
+      const a = V[0], b = V[k + 1], c = V[k];                                              // wound to face up
+      const ux = b.p[0] - a.p[0], uy = b.p[1] - a.p[1], uz = b.p[2] - a.p[2], wx = c.p[0] - a.p[0], wy = c.p[1] - a.p[1], wz = c.p[2] - a.p[2];
+      let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      for (const v of [a, b, c]) { dirt.p.push(...v.p); dirt.n.push(nx, ny, nz); dirt.c.push(...v.c); dirt.d.push(nx, ny, nz); }
+      dirt.tris++;
+    }
+  };
+  const clip = (tri) => {
+    const out = [];
+    for (let k = 0; k < 3; k++) {
+      const A = tri[k], B = tri[(k + 1) % 3];
+      if (A[2] >= 0) out.push([A[0], A[1]]);
+      if ((A[2] >= 0) !== (B[2] >= 0)) { const t = A[2] / (A[2] - B[2]); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); }
+    }
+    if (out.length >= 3) emit(out);
+  };
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+    const P = (a, b) => [bx0 + a * CELL, bz0 + b * CELL, F[b * (NX + 1) + a]];
+    const p00 = P(i, j), p10 = P(i + 1, j), p01 = P(i, j + 1), p11 = P(i + 1, j + 1);
+    if (p00[2] < 0 && p10[2] < 0 && p01[2] < 0 && p11[2] < 0) continue;
+    clip([p00, p10, p11]); clip([p00, p11, p01]);
   }
-  // a few flat pebbles along the shoulders (kept off the riding line)
+  // real pebbles: a light scatter on the track (more on the shoulders and at the tip), a spill onto the tarmac at each join
   const peb = new THREE.IcosahedronGeometry(1, 0);
-  for (let i = i0 + 1; i < i1; i++) {
-    if (hash(i, 3) < 0.42) continue;
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
-    let tx = b.x - a.x, tz = b.z - a.z; const L = Math.hypot(tx, tz) || 1; tx /= L; tz /= L;
-    const nx = -tz, nz = tx, p = pts[i], side = hash(i, 4) < 0.5 ? -1 : 1;
-    const o = (1.15 + hash(i, 5) * 0.7) * side, rad = 0.09 + hash(i, 6) * 0.12;
-    const px = p.x + nx * o, pz = p.z + nz * o, py = yAt(i);
-    if (terrain.heightAt && py - terrain.heightAt(px, pz) > 0.28) continue;
-    pebs.add(peb, px, py + rad * 0.22, pz, hash(i, 7) * 6.28, rad * 1.3, rad * 0.45, rad, hash(i, 8) < 0.5 ? C.pebble : C.pebble2, (hash(i, 10) - 0.5) * 0.3);
+  let rs = 7331; const rr = () => { rs = (rs * 16807) % 2147483647; return rs / 2147483647; };
+  for (let k = 0; k < 900 && pebs.tris < 3600; k++) {
+    const x = bx0 + rr() * (bx1 - bx0), z = bz0 + rr() * (bz1 - bz0), { r, f, lng } = field(x, z);
+    const spill = lng < 0 && lng > -1.6 && r.d < 1.9;
+    if (!(f > 0.15 || spill)) continue;
+    const onLine = Math.abs(r.d - 0.8) < 0.35 && !spill, keep = spill ? 0.55 : onLine ? 0.08 : r.d > 1.4 ? 0.45 : 0.22;
+    if (rr() > keep) continue;
+    const rad = (spill ? 0.04 : 0.05) + rr() * (r.d > 1.6 ? 0.1 : 0.06), y = r.y + ROAD_Y_LIFT + 0.03;
+    pebs.add(peb, x, y + rad * 0.15, z, rr() * 6.28, rad * (1 + rr() * 0.4), rad * 0.5, rad, C.pebble[Math.floor(rr() * C.pebble.length)], (rr() - 0.5) * 0.3);
   }
-  const decalMat = toonMat({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
-  const m = dirt.mesh(decalMat); m.receiveShadow = true; m.renderOrder = 5; m.frustumCulled = false; m.updateMatrix();
-  const mp = pebs.mesh(toonMat({ vertexColors: true })); mp.receiveShadow = true; mp.renderOrder = 4; mp.updateMatrix();
+  // grass tufts on the soft outer edge (never on the tarmac width)
+  const tuftG = new THREE.ConeGeometry(0.06, 1, 3);
+  for (let k = 0; k < 700; k++) {
+    const x = bx0 + rr() * (bx1 - bx0), z = bz0 + rr() * (bz1 - bz0), { r, f } = field(x, z);
+    if (f < 0 || f > 0.35 || r.d < 2.1 || rr() > 0.5) continue;
+    const h = 0.16 + rr() * 0.2, y = r.y + ROAD_Y_LIFT + 0.02;
+    for (let b = 0; b < 3; b++) pebs.add(tuftG, x + (rr() - 0.5) * 0.12, y + h / 2, z + (rr() - 0.5) * 0.12, rr() * 6.28, 1, h, 1, C.tuft[Math.floor(rr() * 3)], (rr() - 0.5) * 0.5);
+  }
+  const dirtMat = toonMat({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -24 });
+  const m = dirt.mesh(dirtMat); m.receiveShadow = true; m.renderOrder = 4; m.updateMatrix();
+  const mp = pebs.mesh(toonMat({ vertexColors: true })); mp.receiveShadow = true; mp.castShadow = false; mp.renderOrder = 4; mp.updateMatrix();
   const grp = new THREE.Group(); grp.add(m, mp); scene.add(grp);
   const mid = pts[(i0 + i1) >> 1];
   (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(mid.x - cam.position.x, mid.z - cam.position.z) < 900; });
-  const info = { i0, i1, d0: +cum[i0].toFixed(1), d1: +cum[i1].toFixed(1), tris: dirt.tris + pebs.tris, x: mid.x, z: mid.z };
+  const info = { i0, i1, d0: +cum[i0].toFixed(1), d1: +cum[i1].toFixed(1), tris: Math.round(dirt.tris + pebs.tris), dirtTris: dirt.tris, tip: [+tip.x.toFixed(1), +tip.z.toFixed(1)], x: mid.x, z: mid.z };
   window._beachLane = info;
   return info;
 }
@@ -241,7 +313,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const c = W((s0 + s1) / 2, hw + 1.5);
   (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) < 900; });
   const info = { x: c.x, z: c.z, s0, s1, side, tris: sand.tris + solid.tris + rocks.tris * 2 };
-  info.lane = addBeachLane(scene, terrain._track, terrain);
+  info.lane = addBeachLane(scene, terrain._track, terrain, water);
   if (info.lane) info.tris += info.lane.tris;
   window._riverBeach = info;
   return info;
