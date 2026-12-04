@@ -594,7 +594,7 @@ export function addMareGirouette(scene, track, terrain) {
   meshFromB(parts.body, mat, dogBody, true, dom);
   const headPivot = new THREE.Group(); headPivot.position.set(0, 0.485, 0.33); headPivot.rotation.x = 0.12; dogBody.add(headPivot); meshFromB(parts.head, mat, headPivot, true, dom);
   const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.33, -0.335); tailPivot.rotation.x = -0.4; dogBody.add(tailPivot); meshFromB(parts.tail, mat, tailPivot, true, dom);
-  const dl = { x: -3.2, z: 17.4 }, dw = W2(dl.x, dl.z);
+  const dl = { x: -3.2, z: 8.2 }, dw = W2(dl.x, dl.z);
   dog.position.set(dw.x, terrain.heightAt(dw.x, dw.z) + 0.02, dw.z);
   dog.rotation.y = rot - 1.6;
   scene.add(dog);
@@ -622,7 +622,7 @@ const KEYS = [
   [0.0, [-34, 26, 52], [0, 3, 2]],      // high establishing shot from over the road
   [3.0, [-22, 9, 34], [-1, 3.2, 1]],    // descending, 3/4 view of the façade (evening photo)
   [5.5, [-10, 1.8, 23], [0.5, 2.8, 0]], // the evening photo's viewpoint
-  [8.0, [-4.15, 0.6, 19.1], [-3.2, 0.42, 17.4]], // down to the beagle and the flower bed
+  [8.0, [-4.15, 0.6, 10.4], [-3.2, 0.42, 8.2]], // down to the beagle in the front garden
   [10.5, [0.0, 1.6, 12.8], [0.0, 2.7, 0]],  // the frontal photo: terrace, bench, wisteria
   [12.6, [3, 7.5, 23], null],            // crane up over the garden, turning towards the rider on the road
 ];
@@ -695,7 +695,7 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
 // garden gate. Arrival shot: from the chase camera, swing round to the façade, then hand over
 // to the ride summary.
 export function homeFinishDistance(home, track, sampleTrack) {
-  const gate = home.local(0, 20); // garden side towards the road
+  const gate = home.local(0, 9); // garden gate, towards Chemin du Lys
   let best = { d: track.length, e: Infinity };
   for (let d = Math.max(0, track.length - 700); d <= track.length; d += 2) {
     const p = sampleTrack(track, d).pos, e = Math.hypot(p.x - gate.x, p.z - gate.z);
