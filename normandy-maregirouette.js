@@ -30,7 +30,7 @@ const C = {
   appleTrunk: 0x6a5344, appleLeaf: 0x5f9a38, appleLeaf2: 0x7eb44a, appleLeaf3: 0x4e862f,
   appleRed: 0xc43c32, appleRed2: 0xd15a3a, appleGreen: 0x7daa3e,
   rhodo: 0x24582c, rhodo2: 0x326838, rhodo3: 0x1b4a24,
-  rhodoPink: 0xe889b0, rhodoPink2: 0xf3a8c4, rhodoPink3: 0xd46a98,
+  rhodoPink: 0xea7aa8, rhodoPink2: 0xf39dbe, rhodoPink3: 0xd45d92,
   dogTan: 0xbf7a38, dogBlack: 0x2b2522, dogWhite: 0xf6f1e6, dogEar: 0x8a5428, collar: 0x2f5fb0, nose: 0x1d1a19,
 };
 
@@ -338,36 +338,44 @@ function tree(b, x, y, z, h, r, cols) {
 // a few red and green apples. Merged into the house bakers (no extra draw calls).
 function appleTree(b, tiny, x, y, z, variant = 0) {
   const s = variant ? 1 : -1;
-  b.cyl(0.13, 0.21, 1.65, 6, x, y + 0.82, z, C.appleTrunk);
-  b.cyl(0.07, 0.10, 0.95, 5, x + 0.22 * s, y + 1.82, z + 0.08, C.appleTrunk, 0, 0, 0.55 * s);
-  b.cyl(0.07, 0.10, 0.88, 5, x - 0.18 * s, y + 1.76, z - 0.12, C.appleTrunk, 0, 0, -0.48 * s);
-  squash(b, 2.05, x, y + 3.05, z, C.appleLeaf, 1.18, 0.70, 1.16, 0);
-  squash(b, 1.35, x + 1.15 * s, y + 2.62, z + 0.30, C.appleLeaf2, 1.08, 0.68, 1.05, 0);
-  squash(b, 1.28, x - 1.05 * s, y + 2.72, z - 0.28, C.appleLeaf3, 1.06, 0.68, 1.04, 0);
-  squash(b, 1.15, x + 0.15 * s, y + 3.55, z - 0.15, C.appleLeaf2, 1.0, 0.72, 1.0, 0);
-  squash(b, 0.95, x - 0.55 * s, y + 2.35, z + 0.55, C.appleLeaf, 1.0, 0.7, 1.0, 0);
+  b.cyl(0.13, 0.21, 1.55, 6, x, y + 0.77, z, C.appleTrunk);
+  b.cyl(0.07, 0.10, 0.85, 5, x + 0.22 * s, y + 1.70, z + 0.08, C.appleTrunk, 0, 0, 0.55 * s);
+  b.cyl(0.07, 0.10, 0.80, 5, x - 0.18 * s, y + 1.66, z - 0.12, C.appleTrunk, 0, 0, -0.48 * s);
+  // Rounder, slightly lower crown (detail 1 on the main masses so it reads as a pommier, not a flat hat).
+  squash(b, 1.75, x, y + 2.85, z, C.appleLeaf, 1.12, 0.88, 1.10, 1);
+  squash(b, 1.20, x + 1.00 * s, y + 2.55, z + 0.28, C.appleLeaf2, 1.05, 0.82, 1.02, 1);
+  squash(b, 1.15, x - 0.95 * s, y + 2.62, z - 0.25, C.appleLeaf3, 1.04, 0.82, 1.02, 1);
+  squash(b, 1.00, x + 0.12 * s, y + 3.35, z - 0.12, C.appleLeaf2, 1.0, 0.80, 1.0, 0);
+  squash(b, 0.95, x - 0.45 * s, y + 2.22, z + 0.50, C.appleLeaf, 1.0, 0.78, 1.0, 0);
+  squash(b, 0.85, x + 0.55 * s, y + 2.18, z - 0.45, C.appleLeaf3, 1.0, 0.78, 1.0, 0);
+  // Apples hung outside the crown, mostly on the chemin side (local −Z) and the lower rim.
   const apples = variant
-    ? [[0.9, 2.15, 0.55, 'r'], [-0.7, 2.35, -0.4, 'g'], [0.2, 2.55, 0.85, 'r'],
-       [-1.15, 2.55, 0.2, 'r'], [1.2, 2.70, -0.25, 'g'], [0.45, 3.15, -0.7, 'r'],
-       [-0.35, 3.25, 0.6, 'g'], [0.8, 2.90, 0.15, 'r2']]
-    : [[-0.85, 2.20, 0.50, 'r'], [0.75, 2.30, -0.45, 'g'], [-0.15, 2.50, 0.80, 'r'],
-       [1.10, 2.58, 0.15, 'r'], [-1.15, 2.68, -0.20, 'g'], [-0.40, 3.10, -0.65, 'r'],
-       [0.40, 3.22, 0.55, 'g'], [-0.7, 2.85, 0.20, 'r2']];
+    ? [[1.45, 2.00, -1.15, 'r'], [-1.40, 1.95, -1.10, 'g'], [0.25, 1.82, -1.55, 'r'],
+       [1.55, 2.25, -0.55, 'r'], [-1.50, 2.20, -0.50, 'g'], [0.85, 1.88, -1.40, 'r2'],
+       [-0.80, 1.85, -1.45, 'g'], [1.15, 2.45, -1.20, 'r'], [-1.10, 2.40, -1.25, 'r2'],
+       [0.15, 2.10, -1.65, 'g']]
+    : [[-1.45, 2.00, -1.15, 'r'], [1.40, 1.95, -1.10, 'g'], [-0.25, 1.82, -1.55, 'r'],
+       [-1.55, 2.25, -0.55, 'r'], [1.50, 2.20, -0.50, 'g'], [-0.85, 1.88, -1.40, 'r2'],
+       [0.80, 1.85, -1.45, 'g'], [-1.15, 2.45, -1.20, 'r'], [1.10, 2.40, -1.25, 'r2'],
+       [-0.15, 2.10, -1.65, 'g']];
   const col = { r: C.appleRed, r2: C.appleRed2, g: C.appleGreen };
-  for (const [ax, ay, az, k] of apples) squash(tiny, 0.09, x + ax, y + ay, z + az, col[k], 1.05, 1.12, 1.0, 0);
+  for (const [ax, ay, az, k] of apples) squash(tiny, 0.13, x + ax, y + ay, z + az, col[k], 1.05, 1.15, 1.0, 0);
 }
 
-// Pink rhododendron: dense dark foliage and a few tight pink trusses, along the wall.
+// Pink rhododendron: dense dark foliage and tight pink trusses, along the wall.
 function rhododendron(b, tiny, x, y, z, s = 1, variant = 0) {
   const vx = variant % 2 ? 1 : -1;
-  squash(b, 0.58 * s, x, y + 0.55 * s, z, C.rhodo, 1.20, 0.88, 1.08, 0);
-  squash(b, 0.42 * s, x + 0.32 * s * vx, y + 0.72 * s, z + 0.10 * s, C.rhodo2, 1.05, 0.82, 1.0, 0);
-  squash(b, 0.38 * s, x - 0.28 * s * vx, y + 0.64 * s, z - 0.12 * s, C.rhodo3, 1.0, 0.80, 1.0, 0);
+  squash(b, 0.70 * s, x, y + 0.58 * s, z, C.rhodo, 1.25, 0.90, 1.15, 0);
+  squash(b, 0.50 * s, x + 0.38 * s * vx, y + 0.78 * s, z + 0.12 * s, C.rhodo2, 1.08, 0.82, 1.02, 0);
+  squash(b, 0.46 * s, x - 0.34 * s * vx, y + 0.70 * s, z - 0.14 * s, C.rhodo3, 1.04, 0.82, 1.02, 0);
+  squash(b, 0.36 * s, x + 0.08 * s * vx, y + 0.95 * s, z + 0.05 * s, C.rhodo2, 1.0, 0.75, 1.0, 0);
+  // Clusters face the chemin (local −Z) and sit slightly proud of the foliage.
   const pinks = [
-    [0.08 * vx, 1.05, 0.06, C.rhodoPink, 0.16],
-    [0.30 * vx, 0.92, -0.10, C.rhodoPink2, 0.13],
-    [-0.22 * vx, 0.98, 0.12, C.rhodoPink3, 0.14],
-    [0.02, 0.82, 0.22, C.rhodoPink2, 0.11],
+    [0.10 * vx, 1.14, -0.32, C.rhodoPink, 0.20],
+    [0.34 * vx, 0.98, -0.24, C.rhodoPink2, 0.17],
+    [-0.26 * vx, 1.06, -0.30, C.rhodoPink3, 0.18],
+    [0.04, 0.88, -0.38, C.rhodoPink2, 0.15],
+    [-0.12 * vx, 1.22, -0.20, C.rhodoPink, 0.16],
   ];
   for (const [px, py, pz, c, r] of pinks) squash(tiny, r * s, x + px * s, y + py * s, z + pz * s, c, 1.15, 0.85, 1.15, 0);
 }
@@ -633,9 +641,9 @@ export function addMareGirouette(scene, track, terrain) {
       appleTree(g, tiny, lx, gy(lx, lz), lz, v);
     }
     let i = 0;
-    for (let lx = -8.1; lx <= 8.15; lx += 1.8) {
-      const lz = -ZF - 0.95 - (i % 2) * 0.16;
-      rhododendron(g, tiny, lx, gy(lx, lz), lz, 0.92 + (i % 3) * 0.07, i);
+    for (let lx = -8.2; lx <= 8.25; lx += 1.35) {
+      const lz = -ZF - 0.92 - (i % 2) * 0.14;
+      rhododendron(g, tiny, lx, gy(lx, lz), lz, 0.95 + (i % 3) * 0.06, i);
       i++;
     }
   }
