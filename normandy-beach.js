@@ -117,27 +117,33 @@ export function addBeachLane(scene, track, terrain, water = null) {
     const g = terrain.heightAt(x, z), nat = terrain.naturalAt ? terrain.naturalAt(x, z) : g;
     if (!water || !water.valley) return Math.max(g, nat);
     const v = water.valley(x, z), wd = wet(x, z);
-    if (wd < 18) return Math.max(g + 0.03, Math.min(v, nat + 0.2));   // visible bank / strip, not the carve
-    return Math.max(g, nat);
+    // visible ground: refined valley / beach back near the channel, un-carved field further out.
+    // never the underwater carve under the hook.
+    if (wd < 8) return Math.max(v, g + 0.03);
+    return Math.max(nat, g);
   };
   const laneY = (r, lng) => r.y + ROAD_Y_LIFT + 0.016 + 0.016 * Math.min(1, Math.max(0, lng) / 1.5);   // ~3 cm on the hook, ~1.6 cm at the joins
-  const MARGIN = 2.2;   // stop on the grass behind the pebble apron, short of the water
-  const GRADE = 0.2;    // 1:5, ~11°
+  const MARGIN = 2.4;   // stop on the grass behind the pebble apron, short of the water
+  const GRADE = 0.2;    // 1:5 cap on the field side; river side uses the full gap
   const surf = (x, z) => {
     const fd = field(x, z), { r, f, lng } = fd;
     const ly = laneY(r, f >= 0 ? lng : 0);
     if (f >= 0) return { ...fd, y: ly, bank: false };
-    const gY = landY(x, z) + 0.04, wd = wet(x, z);
-    const raw = ly + GRADE * f;                                      // gentle linear drop from the lane edge
-    // in the last few metres before the beach / water, ease the rest of the way onto the land so there is no step
-    const near = 1 - Math.max(0, Math.min(1, (wd - MARGIN) / 5));
-    const y = raw * (1 - near * near) + gY * (near * near);
-    return { ...fd, y: Math.max(gY, y), bank: true };
+    const gY = landY(x, z) + 0.03, gone = Math.max(0, -f);
+    const remainWater = Math.max(0.08, wet(x, z) - MARGIN);
+    const remainGrade = Math.max(0.08, (ly - gY) / GRADE);
+    // River side: span the whole gap so the slope always meets the beach back, as gently as the
+    // width allows, at a constant grade. Field side: cap at 1:5 and settle onto the meadow.
+    const total = gone + Math.min(remainWater, remainGrade);
+    const t = Math.min(1, gone / total);
+    return { ...fd, y: ly + (gY - ly) * t, bank: true };
   };
   const clipF = (x, z) => {
     const S = surf(x, z);
     if (!S.bank) return S.f + 0.001;
-    return wet(x, z) - MARGIN;                                       // field side is bounded by the grid pad
+    const ly = laneY(S.r, 0), gY = landY(x, z);
+    const maxRun = Math.min(18, Math.max(3, (ly - gY) / GRADE + 2.5));
+    return Math.min(wet(x, z) - MARGIN, maxRun + S.f);
   };
   const vert = (x, z) => {
     const S = surf(x, z), { r, lng } = S;
@@ -160,8 +166,8 @@ export function addBeachLane(scene, track, terrain, water = null) {
   // grid over the hook, clipped to field >= 0 (Sutherland-Hodgman on each triangle)
   let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
   for (let i = i0; i <= i1; i++) { bx0 = Math.min(bx0, pts[i].x); bx1 = Math.max(bx1, pts[i].x); bz0 = Math.min(bz0, pts[i].z); bz1 = Math.max(bz1, pts[i].z); }
-  bx0 -= 22; bx1 += 22; bz0 -= 22; bz1 += 22;
-  const CELL = 0.5, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
+  bx0 -= 18; bx1 += 18; bz0 -= 18; bz1 += 18;
+  const CELL = 0.45, NX = Math.ceil((bx1 - bx0) / CELL), NZ = Math.ceil((bz1 - bz0) / CELL);
   const F = new Float32Array((NX + 1) * (NZ + 1));
   for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) F[j * (NX + 1) + i] = clipF(bx0 + i * CELL, bz0 + j * CELL);
   const emit = (poly) => {
