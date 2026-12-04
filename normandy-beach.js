@@ -58,11 +58,12 @@ export function addBeachLane(scene, track, terrain) {
   let iRef = iX; while (iRef > 1 && cum[iX] - cum[iRef] < 140) iRef--;
   const [rtx, rtz] = heading(iRef);
   const aligned = (i) => { const [tx, tz] = heading(i); return tx * rtx + tz * rtz > 0.55; };
-  // skip the last ~30 m of aligned tarmac leading onto the bridge, then walk back through the hook
+  // walk back along the aligned tarmac (the bridge and its approach) until the westward hook
   let i1 = iX;
-  while (i1 > 1 && cum[iX] - cum[i1] < 30 && aligned(i1)) i1--;
+  while (i1 > 1 && cum[iX] - cum[i1] < 120 && aligned(i1)) i1--;
+  if (aligned(i1)) return null;
   let i0 = i1;
-  while (i0 > 1 && cum[iX] - cum[i0] < 130 && !aligned(i0)) i0--;
+  while (i0 > 1 && cum[iX] - cum[i0] < 160 && !aligned(i0)) i0--;
   while (i0 < i1 && aligned(i0)) i0++;
   // ~1.4 m of overlap onto the tarmac at each end, so the join is a clean butt, not a gap
   const step = (i, dir, m) => { let d = 0, j = i; while (j + dir >= 0 && j + dir < n && d < m) { d += Math.hypot(pts[j + dir].x - pts[j].x, pts[j + dir].z - pts[j].z); j += dir; } return j; };
