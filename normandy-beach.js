@@ -261,10 +261,21 @@ export function addSqdiCalvaire(scene, terrain, track = null) {
   };
   let q = near(x, z);
   if (q.d < 4.2) { x += q.nx * (4.2 - q.d); z += q.nz * (4.2 - q.d); q = near(x, z); }
-  // face the main road so the corpus is readable from the ride camera
+  // face the main-road approach (not the hook), so the corpus reads from the ride camera
   let yaw = 0;
-  if (q.i >= 0) yaw = Math.atan2(track.pts[q.i].x - x, track.pts[q.i].z - z);
-  const y0 = (terrain.heightAt ? terrain.heightAt(x, z) : 0) - 0.04;
+  if (track && track.pts && track.cum) {
+    let iM = -1, bM = 1e9;
+    for (let i = 0; i < track.pts.length; i++) {
+      if (track.cum[i] < 9320 || track.cum[i] > 9362) continue;
+      const d = Math.hypot(track.pts[i].x - x, track.pts[i].z - z);
+      if (d < bM) { bM = d; iM = i; }
+    }
+    if (iM >= 0) yaw = Math.atan2(track.pts[iM].x - x, track.pts[iM].z - z);
+  }
+  const g = terrain.heightAt ? terrain.heightAt(x, z) : 0;
+  const nat = terrain.naturalAt ? terrain.naturalAt(x, z) : g;
+  const roadY = (q.i >= 0) ? track.pts[q.i].y : nat;
+  const y0 = Math.max(g, nat, roadY - 0.3) - 0.02;
   const acc = new Acc();
   const box = (w, h, d, lx, ly, lz, col, ry = 0, tilt = 0) => {
     const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -285,26 +296,26 @@ export function addSqdiCalvaire(scene, terrain, track = null) {
   box(1.02, 0.11, 0.90, 0, 1.79, 0, ST);
   box(0.92, 0.08, 0.80, 0, 1.88, 0, STL);
   // wooden cross (post + arms), about 4.3 m above the cap — total height ~6.2 m
-  box(0.20, 4.35, 0.16, 0, 4.10, 0, WD);
-  box(1.90, 0.18, 0.16, 0, 5.42, 0, WDD);
-  box(0.36, 0.16, 0.05, 0, 5.88, 0.12, INRI);                  // INRI scroll
-  box(0.30, 0.07, 0.16, 0, 3.52, 0.04, WDD);                    // suppedaneum
-  // simple toon Christ in verdigris, in front of the timber, head slightly dropped
-  sph(0.13, 0.04, 5.18, 0.16, VR, 1.15);
-  box(0.16, 0.08, 0.14, 0.04, 5.05, 0.16, VRD);                 // neck / beard mass
-  box(0.28, 0.55, 0.15, 0, 4.62, 0.16, VR);                      // torso
-  box(0.70, 0.11, 0.11, -0.55, 5.22, 0.16, VR, 0, -0.18);        // left arm (his right)
-  box(0.70, 0.11, 0.11,  0.55, 5.22, 0.16, VR, 0,  0.18);        // right arm
-  box(0.10, 0.08, 0.08, -0.92, 5.38, 0.16, VRD);                 // hands
-  box(0.10, 0.08, 0.08,  0.92, 5.38, 0.16, VRD);
-  box(0.34, 0.20, 0.18, 0, 4.28, 0.18, CL);                      // loincloth
-  box(0.14, 0.22, 0.16, -0.12, 4.18, 0.22, CL, 0, 0.25);         // cloth flaps
-  box(0.14, 0.22, 0.16,  0.12, 4.16, 0.22, CL, 0, -0.2);
-  box(0.12, 0.42, 0.11, -0.07, 3.92, 0.16, VR, 0, 0.12);         // thighs
-  box(0.12, 0.42, 0.11,  0.07, 3.92, 0.16, VR, 0, -0.12);
-  box(0.11, 0.28, 0.10, -0.05, 3.64, 0.15, VR);
-  box(0.11, 0.28, 0.10,  0.05, 3.64, 0.15, VR);
-  box(0.20, 0.07, 0.10, 0, 3.50, 0.16, VRD);                     // feet
+  box(0.22, 4.50, 0.18, 0, 4.05, 0, WD);                         // post overlaps the cap, no gap
+  box(2.00, 0.20, 0.18, 0, 5.42, 0, WDD);
+  box(0.40, 0.18, 0.06, 0, 5.90, 0.14, INRI);                    // INRI scroll
+  box(0.34, 0.08, 0.18, 0, 3.50, 0.05, WDD);                     // suppedaneum
+  // chunky toon Christ in verdigris, facing the main road, head slightly dropped to his right
+  sph(0.16, 0.05, 5.20, 0.20, VR, 1.2);
+  box(0.18, 0.10, 0.16, 0.05, 5.04, 0.20, VRD);                  // neck / beard mass
+  box(0.34, 0.62, 0.18, 0, 4.60, 0.20, VR);                       // torso
+  box(0.78, 0.14, 0.13, -0.58, 5.22, 0.20, VR, 0, -0.22);         // his right arm
+  box(0.78, 0.14, 0.13,  0.58, 5.22, 0.20, VR, 0,  0.22);         // his left arm
+  box(0.12, 0.10, 0.10, -0.98, 5.38, 0.20, VRD);
+  box(0.12, 0.10, 0.10,  0.98, 5.38, 0.20, VRD);
+  box(0.40, 0.24, 0.22, 0, 4.24, 0.24, CL);                       // loincloth
+  box(0.16, 0.26, 0.18, -0.14, 4.14, 0.28, CL, 0, 0.28);
+  box(0.16, 0.26, 0.18,  0.14, 4.12, 0.28, CL, 0, -0.22);
+  box(0.14, 0.46, 0.13, -0.08, 3.90, 0.20, VR, 0, 0.12);
+  box(0.14, 0.46, 0.13,  0.08, 3.90, 0.20, VR, 0, -0.12);
+  box(0.13, 0.30, 0.12, -0.06, 3.62, 0.19, VR);
+  box(0.13, 0.30, 0.12,  0.06, 3.62, 0.19, VR);
+  box(0.24, 0.08, 0.12, 0, 3.48, 0.20, VRD);
   const mat = toonMat({ vertexColors: true });
   const m = acc.mesh(mat); m.castShadow = true; m.receiveShadow = true; m.updateMatrix();
   const ol = makeOutline(m); ol.matrixAutoUpdate = false; ol.updateMatrix();
