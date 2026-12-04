@@ -30,7 +30,7 @@ const C = {
   beam: [0x6a4330, 0x5a3a2c, 0x744a33, 0x4f3a2e],
   brick: [0xb06048, 0xa65a44, 0xb86c52], brickLight: 0xdcae8c,
   stone: [0xe4d8bf, 0xdccfb2, 0xe8dfca], grison: [0x9a5a3a, 0x8c5236, 0xa86a44],
-  slate: [0x56657a, 0x4f5d72, 0x5f6e84], tile: [0xa9573e, 0xb4683f, 0x9a4c36, 0xc0754a], thatch: [0xc89a52, 0xd0a65e],
+  slate: [0x56657a, 0x4f5d72, 0x5f6e84], tile: [0xa9573e, 0xb4683f, 0x9a4c36, 0xc0754a], thatch: [0xc89a52, 0xd0a65e], pale: [0xd8d3c6, 0xcfcabe, 0xe2ddd2],
   shutter: [0x4f86b5, 0x5a9a6e, 0xb94a3e, 0xf2eee6, 0x2f6f63, 0x8fb7d8, 0x7a8f5a],
   door: [0x4c7a5a, 0x8a3b2e, 0x3f6694, 0x6a4330, 0xd8c07a],
   glass: 0x3f6f9a, frame: 0xfbfaf4, chimney: 0xb4644a, ridge: 0x5d8a3c,
@@ -87,7 +87,7 @@ function quoins(det, L, W, h, col) {
 }
 
 // massing + details for one footprint part
-export function makeBuilding(kind, L, W, h, style) {
+export function makeBuilding(kind, L, W, h, style, look = {}) {
   const mass = new B(), det = new B();
   let roofH = W * 0.55, overL = 0.5, overW = 0.45, roof = pick(C.slate), wall = pick(C.plaster);
   const o = { shutter: rand() < 0.75 ? pick(C.shutter) : null, door: pick(C.door), ww: 0.85, wh: 1.05 };
@@ -124,9 +124,13 @@ export function makeBuilding(kind, L, W, h, style) {
   else if (style === 'stone') { wall = pick(C.stone); roof = pick(C.slate); roofH = W * 0.55; }
   else if (style === 'grison') { wall = pick(C.grison); roof = pick(C.tile); roofH = W * 0.55; }
   else { wall = pick(C.render); roof = rand() < 0.7 ? pick(C.tile) : pick(C.slate); roofH = W * 0.45; } // pavilion
+  if (look.roof === 'slate') roof = pick(C.slate);
+  else if (look.roof === 'tile') roof = pick(C.tile);
+  else if (look.roof === 'pale') roof = pick(C.pale);
+  if (look.wall) wall = look.wall;
   if (W > 11) roofH = Math.min(roofH, 5.5 + W * 0.15);
   mass.box(L, h, W, 0, h / 2, 0, wall);
-  if (style === 'timber' || style === 'thatch') timberFrame(det, L, W, h, pick(C.beam));
+  if (style === 'timber' || style === 'thatch' || look.timber) timberFrame(det, L, W, h, pick(C.beam));
   if (style === 'brick') { quoins(det, L, W, h, C.brickLight); for (const sz of [1, -1]) quad(det, L, 0.22, 0, h * 0.5, sz * (W / 2 + 0.03), C.brickLight, 'z', sz); }
   if (style === 'stone' || style === 'grison') quoins(det, L, W, h, 0xf3ecdc);
   openings(det, L, W, h, o);
@@ -143,6 +147,28 @@ export function makeBuilding(kind, L, W, h, style) {
 
 // ---------- place every IGN footprint ----------
 // world: { bake, houses(list), free(x,z,r), addHouse(h) }, ign data, terrain, road query
+// Le Beuron / Chemin du Lys: first neighbouring houses around Mare-Girouette,
+// styled from the IGN ortho (slate vs pale roofs, timber only where it reads
+// as a traditional façade). The Mare-Girouette footprint itself is skipped —
+// the dedicated house model sits on it.
+const MARE_IGN = [0.510986, 49.035298];
+const BEURON_LOOK = [
+  { lon: 0.510117, lat: 49.035051, style: 'pavilion', roof: 'slate' },           // 67 Rue du Beuron (corner house)
+  { lon: 0.509780, lat: 49.034784, style: 'pavilion', roof: 'slate' },           // garden house south of 67
+  { lon: 0.509871, lat: 49.034832, style: 'pavilion', roof: 'slate' },           // its annex
+  { lon: 0.508535, lat: 49.035044, style: 'pavilion', roof: 'pale' },            // isolated pale-roof house west
+  { lon: 0.510935, lat: 49.034906, style: 'stone', roof: 'slate' },              // farm-cluster houses east of the fork
+  { lon: 0.510833, lat: 49.034956, style: 'stone', roof: 'slate' },
+  { lon: 0.510953, lat: 49.035054, style: 'stone', roof: 'slate' },
+  { lon: 0.511631, lat: 49.034565, style: 'pavilion', roof: 'slate' },
+  { lon: 0.512000, lat: 49.034331, style: 'pavilion', roof: 'slate' },
+  { lon: 0.510085, lat: 49.035954, style: 'pavilion', roof: 'slate' },
+  { lon: 0.509112, lat: 49.036176, style: 'stone', roof: 'slate' },
+  { lon: 0.509292, lat: 49.036211, style: 'stone', roof: 'slate' },
+];
+const nearLL = (a, b, m = 0.00003) => Math.abs(a[0] - b[0]) < m && Math.abs(a[1] - b[1]) < m;
+const beuronLook = (lon, lat) => BEURON_LOOK.find((q) => nearLL([q.lon, q.lat], [lon, lat]));
+
 export function placeIGNBuildings(world, ign, terrain, opts = {}) {
   const { bake } = world, toXZ = terrain.toXZ, stats = { placed: 0, shifted: 0, dropRoad: 0, dropWater: 0, dropReserved: 0, dropLane: 0, kinds: {}, detail: 0 };
   const broglie = (() => { const l = (ign.landmarks || []).find((q) => q.name === 'Église Saint-Martin'); return l ? toXZ(l.c[0], l.c[1]) : null; })();
@@ -150,6 +176,7 @@ export function placeIGNBuildings(world, ign, terrain, opts = {}) {
   const lanes = opts.lanes;
   for (let bi = 0; bi < ign.b.length; bi++) {
     const [lon, lat, L0, W0, ang, hRaw, kind] = ign.b[bi];
+    if (nearLL(MARE_IGN, [lon, lat])) { stats.dropReserved++; continue; } // custom Mare-Girouette model
     let [x, z] = toXZ(lon, lat);
     const a = (ang * Math.PI) / 180;
     let L = L0, W = W0;
@@ -157,7 +184,8 @@ export function placeIGNBuildings(world, ign, terrain, opts = {}) {
     const ex = [Math.cos(a), -Math.sin(a)], ez = [Math.sin(a), Math.cos(a)];
     const probe = () => { let m = Infinity, bx = 0, bz = 0; for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1], [0, -1], [1, 0], [-1, 0], [0, 0]]) { const px = x + ex[0] * u * L / 2 + ez[0] * v * W / 2, pz = z + ex[1] * u * L / 2 + ez[1] * v * W / 2, d = terrain.distTo(px, pz); if (d < m) { m = d; bx = px; bz = pz; } } return { m, bx, bz }; };
     let pr = probe();
-    if (pr.m < CLEAR) {
+    const lookEarly = beuronLook(lon, lat);
+    if (pr.m < CLEAR && !lookEarly) {
       // push away from the nearest road point
       const r = world.road.q(pr.bx, pr.bz, 30);
       if (!(r.d < 30)) { stats.dropRoad++; continue; }
@@ -186,10 +214,12 @@ export function placeIGNBuildings(world, ign, terrain, opts = {}) {
       else style = r < 0.46 ? 'timber' : r < 0.6 ? 'stone' : r < 0.68 ? 'brick' : r < 0.73 ? 'thatch' : r < 0.77 ? 'grison' : 'pavilion';
       if (L * W > 160 && style === 'thatch') style = 'stone';
     }
+    const look = beuronLook(lon, lat);
+    if (look && look.style) style = look.style;
     let h = hRaw > 0 ? hRaw : kind === 'A' ? 2.6 : kind === 'H' ? 4.2 : 5;
     h = kind === 'A' ? clamp(h, 2.2, 4) : kind === 'H' || kind === 'M' ? clamp(h, 2.7, dB < 380 ? 10 : 7.5) : clamp(h, 3, 10);
     if (style === 'thatch') h = Math.min(h, 3.4);
-    const { mass, det } = makeBuilding(kind, L, W, h, style);
+    const { mass, det } = makeBuilding(kind, L, W, h, style, look || {});
     // lowest ground under the footprint; the plinth goes down to it
     let y = Infinity, yMax = -Infinity;
     for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) { const gy = terrain.heightAt(x + ex[0] * u * L / 2 + ez[0] * v * W / 2, z + ex[1] * u * L / 2 + ez[1] * v * W / 2); y = Math.min(y, gy); yMax = Math.max(yMax, gy); }

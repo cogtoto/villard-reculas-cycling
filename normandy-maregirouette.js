@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { toonMat, makeOutline, outlineMaterial } from './normandy-toon.js';
 import { B, Baker } from './normandy-world.js';
+import { MARE_FOOTPRINT } from './normandy-chemin-lys.js';
 
 let seed = 1907;
 const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -428,37 +429,32 @@ function meshFromB(b, mat, parent, outline = true, outMat = null) {
 }
 
 // ---------------------------------------------------------------- site + garden
-// Finds a flat plot next to the first metres of the road (Le Beuron), facing the road.
+// Sit the existing house model on the real IGN BD TOPO footprint at 4 Chemin du Lys,
+// rotated so the long façade matches the footprint and the front faces the lane.
 function chooseSite(track, terrain) {
-  const { pts, cum, length } = track;
-  const along = (d) => {
-    const dd = Math.max(0, Math.min(length, d));
-    let lo = 0, hi = cum.length - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= dd) lo = m; else hi = m; }
-    const A = pts[lo], Bp = pts[hi], s = cum[hi] - cum[lo] || 1, t = (dd - cum[lo]) / s;
-    const tx = (Bp.x - A.x) / s, tz = (Bp.z - A.z) / s, ex = d - dd; // linear extrapolation before km 0
-    return { x: A.x + (Bp.x - A.x) * t + tx * ex, z: A.z + (Bp.z - A.z) * t + tz * ex, tx, tz };
-  };
-  const OFF = 31.5;
-  let best = null;
-  for (const sd of [1, -1]) for (let dc = -30; dc <= 90; dc += 3) {
-    const p = along(dc), Nx = -p.tz * sd, Nz = p.tx * sd;
-    const x = p.x + Nx * OFF, z = p.z + Nz * OFF, rot = Math.atan2(-Nx, -Nz);
-    const cs = Math.cos(rot), sn = Math.sin(rot);
-    let ok = true, hmin = Infinity, hmax = -Infinity;
-    for (let lx = -18; lx <= 16 && ok; lx += 2) for (let lz = -12; lz <= 23; lz += 2) {
-      const wx = x + lx * cs + lz * sn, wz = z - lx * sn + lz * cs;
-      if (terrain.distTo(wx, wz) < Math.min(7, OFF - lz - 1.5)) { ok = false; break; }
-      if (Math.abs(lx) < 11 && lz > -5 && lz < 9) { const h = terrain.heightAt(wx, wz); hmin = Math.min(hmin, h); hmax = Math.max(hmax, h); }
+  const fp = MARE_FOOTPRINT;
+  if (!terrain.toXZ) return null;
+  const [x, z] = terrain.toXZ(fp.lon, fp.lat);
+  const a = (fp.angDeg * Math.PI) / 180;
+  // IGN length axis (local +X) and width axis (local +Z before a possible flip)
+  const ezx = Math.sin(a), ezz = Math.cos(a);
+  let tx = 0, tz = 0;
+  if (track && track.pts) {
+    let best = 1e9;
+    for (const p of track.pts) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < best) { best = d; tx = p.x - x; tz = p.z - z; }
     }
-    if (!ok) continue;
-    // path (local x = +13.5) should reach the road just ahead of the start line
-    const pathD = dc + 13.5 * (cs * p.tx - sn * p.tz);
-    // keep the plot chosen for v0.5.45 (left of the road, ~6 m past the start) whatever the DEM
-    const score = (hmax - hmin) * 4 + Math.abs(pathD - 6) * 0.08 + (dc < 0 ? 2 : 0) + (sd !== -1 ? 40 : 0) + Math.abs(dc - 6) * 0.6;
-    if (!best || score < best.score) best = { x, z, rot, score, dc, sd, pathD, drop: hmax - hmin };
   }
-  return best;
+  let rot = a;
+  if (tx * ezx + tz * ezz < 0) rot = a + Math.PI;
+  let hmin = Infinity, hmax = -Infinity;
+  const cs = Math.cos(rot), sn = Math.sin(rot);
+  for (const [lx, lz] of [[0, 0], [fp.L / 2, fp.W / 2], [-fp.L / 2, fp.W / 2], [fp.L / 2, -fp.W / 2], [-fp.L / 2, -fp.W / 2]]) {
+    const h = terrain.heightAt(x + lx * cs + lz * sn, z - lx * sn + lz * cs);
+    hmin = Math.min(hmin, h); hmax = Math.max(hmax, h);
+  }
+  return { x, z, rot, score: 0, dc: 0, sd: 0, pathD: 0, drop: hmax - hmin, source: fp.addr, fp };
 }
 
 export function addMareGirouette(scene, track, terrain) {
@@ -472,9 +468,9 @@ export function addMareGirouette(scene, track, terrain) {
   const gy = (lx, lz) => groundW(lx, lz) - base;
   const roadClear = (lx, lz, m = 4.6) => { const w = W2(lx, lz); return terrain.distTo(w.x, w.z) > m; };
 
-  // reserve the plot so the generated village / trees / hedges keep out
+  // reserve only the house and its front terrace, so neighbouring IGN houses stay
   terrain.reserved = terrain.reserved || [];
-  for (let lx = -16; lx <= 14; lx += 7.5) for (let lz = -9; lz <= 22; lz += 7.75) { const w = W2(lx, lz); terrain.reserved.push({ x: w.x, z: w.z, r: 5.6, home: true }); }
+  for (let lx = -11; lx <= 11; lx += 5.5) for (let lz = -5; lz <= 6; lz += 5.5) { const w = W2(lx, lz); terrain.reserved.push({ x: w.x, z: w.z, r: 4.2, home: true }); }
 
   const bake = new Baker(100000);
   const house = buildHouse();
@@ -501,38 +497,8 @@ export function addMareGirouette(scene, track, terrain) {
   }
   for (let lx = -15.2; lx < 12.2; lx += 0.9) { if (roadClear(lx, 25.3, 4.4)) squash(g, R(0.62, 0.78), lx, gy(lx, 25.3) + 0.55, 25.3 + R(-0.08, 0.08), lx % 1.8 < 0.9 ? C.hedge2 : C.shrub, 1.15, 0.95, 0.9, 0); }
   quad(flat, [[-9.7, ZF + 0.05], [9.3, ZF + 0.05], [9.3, FENCE_Z], [-9.7, FENCE_Z]], C.gravel, 0.13);
-  // earthy dirt track (~30 m) from the house to the road: two brown wheel ruts, a grass crown, ragged edges,
-  // tufts along the sides. It stops at the tarmac edge and sinks to a few cm there, so the road stays on top.
-  {
-    const ctrl = [[9.7, 1.6], [12.7, 4.2], [13.6, 9], [13.9, 15], [13.9, 22], [13.7, 28], [13.6, 34], [13.6, 40]];
-    const line = [];
-    for (let i = 0; i < ctrl.length - 1; i++) { const [ax, az] = ctrl[i], [bx, bz] = ctrl[i + 1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 0.8)); for (let k = 0; k < n; k++) line.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
-    const roadDist = (lx, lz) => { const w = W2(lx, lz); return terrain.distTo(w.x, w.z); };
-    let end = line.findIndex(([lx, lz]) => roadDist(lx, lz) < 2.25); if (end < 0) end = line.length;
-    const pts = line.slice(0, end);
-    const dirt = 0xb98f62, rut = 0x9a7149, crown = 0x8cc75c, edgeG = 0x9bcf63;
-    const hash = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
-    const qd = (q, col, lifts) => { const c = new THREE.Color(col), yy = q.map(([lx, lz], j) => gy(lx, lz) + lifts[j]); for (const i of [0, 2, 1, 0, 3, 2]) { flat.p.push(q[i][0], yy[i], q[i][1]); flat.n.push(0, 1, 0); flat.c.push(c.r, c.g, c.b); flat.d.push(0, 1, 0); } };
-    const rows = pts.map(([lx, lz], i) => {
-      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
-      const rd = roadDist(lx, lz), lift = Math.max(0.035, Math.min(0.14, 0.035 + (rd - 2.25) * 0.05));
-      const eL = 1.65 + (hash(i, 1) - 0.5) * 0.55, eR = 1.65 + (hash(i, 2) - 0.5) * 0.55, cw = 0.3 + hash(i, 3) * 0.18;
-      const grassy = i > 3 && rd > 4.5 ? 1 : 0;   // the crown is worn bare near the house and where it meets the road
-      const o = [-eL, -0.85, -cw, cw, 0.85, eR].map((u) => [lx + nx * u, lz + nz * u]);
-      return { o, lift, grassy, rd };
-    });
-    for (let i = 0; i < rows.length - 1; i++) {
-      const A = rows[i], B2 = rows[i + 1], lf = [A.lift, B2.lift, B2.lift, A.lift];
-      const cols = [dirt, rut, A.grassy && B2.grassy ? crown : dirt, rut, dirt];
-      for (let j = 0; j < 5; j++) qd([A.o[j], B2.o[j], B2.o[j + 1], A.o[j + 1]], cols[j], lf);   // faces up (strip() winds these the other way)
-    }
-    // grass tufts on both ragged edges (not near the tarmac)
-    rows.forEach((r, i) => {
-      if (i % 2 || r.rd < 3.6) return;
-      for (const [j, sgn] of [[0, -1], [5, 1]]) { if (hash(i, 7 + j) < 0.35) continue; const [lx, lz] = r.o[j]; squash(tiny, R(0.16, 0.26), lx, gy(lx, lz) + 0.12, lz, hash(i, j) < 0.5 ? edgeG : C.shrub3, 1.2, 0.7, 1.1, 0); void sgn; }
-    });
-  }
-  // curved flower bed in the lawn (evening photo, foreground)
+  // The invented ~30 m dirt track is gone: the ride now starts on the real Chemin du Lys.
+    // curved flower bed in the lawn (evening photo, foreground)
   const bed = []; for (let i = 0; i <= 14; i++) { const t = i / 14, ang = Math.PI * (0.92 - 0.8 * t); bed.push([-3.5 + Math.cos(ang) * 8.5, 9.8 + Math.sin(ang) * 5.2]); }
   strip(flat, bed, (t) => 0.8 + 2.2 * Math.sin(Math.PI * Math.min(1, t * 1.1)), C.soil, 0.15);
 
@@ -646,7 +612,7 @@ export function addMareGirouette(scene, track, terrain) {
 
   const info = { x: X, z: Z, rot, base, site, local: W2, groundAt: groundW, dog: { pos: dog.position, update: dogUpdate }, tris: bake.tris };
   terrain.home = info;
-  console.log('Mare-Girouette:', JSON.stringify({ dc: site.dc, side: site.sd, pathD: site.pathD.toFixed(1), drop: site.drop.toFixed(2), tris: bake.tris }));
+  console.log('Mare-Girouette:', JSON.stringify({ x: +X.toFixed(2), z: +Z.toFixed(2), rot: +rot.toFixed(3), drop: site.drop.toFixed(2), source: site.source, tris: bake.tris }));
   return info;
 }
 

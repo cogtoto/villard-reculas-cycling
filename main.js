@@ -18,6 +18,7 @@ import { buildNormandyTerrain, normandyAtmosphere, addNormandyVegetation, addNor
 import { addNormandyChurches } from './normandy-churches.js';
 import { addNormandyWorld } from './normandy-world.js';
 import { addMareGirouette, createIntro, createArrival, homeFinishDistance } from './normandy-maregirouette.js';
+import { extendTrackAlongCheminDuLys, addCheminDuLysLane, roadTrackFor } from './normandy-chemin-lys.js';
 import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
@@ -1094,6 +1095,7 @@ function loadRoute() {
       const extra = route.preload ? await _pta('preload', () => route.preload(demMeta)) : null;
       await progress('Building the track…', 0.2);
       track = _pt('parse+buildTrack', () => buildTrack(parseGpx(txt), route.maxPts || 1200, route.trackOpts || {}));
+      if (selectedRoute === 'normandy') track = extendTrackAlongCheminDuLys(track);
       console.log(`GPX ${selectedRoute}: ${track.rawCount} raw pts → ${track.pts.length} pts, ${(track.length / 1000).toFixed(2)} km`);
       
       // Setup lighting based on quality and route type
@@ -1117,7 +1119,8 @@ function loadRoute() {
       
       await progress('Laying the road…', 0.42);
       if (route.roadStyle === 'coast') _pt('coast-road', () => buildCoastRoad(scene, track, 4, terrain));
-      else _pt('road', () => buildRoad(scene, track, 4, terrain, false, route.roadStyle || 'classic'));
+      else _pt('road', () => buildRoad(scene, roadTrackFor(track), 4, terrain, false, route.roadStyle || 'classic'));
+      if (selectedRoute === 'normandy') _pt('chemin-du-lys', () => addCheminDuLysLane(scene, track, terrain));
       groundAt = terrain.heightAt;
       routeTerrain = terrain;
       
