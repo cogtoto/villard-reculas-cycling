@@ -5,7 +5,8 @@
 // reed clumps at both ends and wildflowers on the grassy slope. Two merged meshes (~6k tris), no textures.
 import * as THREE from 'three';
 import { toonMat, makeOutline } from './normandy-toon.js';
-import { ROAD_Y_LIFT } from './road-corridor.js';
+import { ROAD_Y_LIFT, ROAD_WIDTH } from './road-corridor.js';
+import { buildRoad } from './decor.js';
 
 let seed = 9137;
 const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -47,6 +48,58 @@ const SQDI = [0.579052, 49.049359];
 // entrance to the meadow and the beach on the IGN orthophoto). Cover only the westward spur —
 // after the right-hand bend, as on the IGN ortho — with an earth-and-pebble track that sits
 // flush on the tarmac and joins it cleanly. Tarmac is kept through the bend and the merge.
+
+// The GPX hooks west into Chemin-side tarmac at the Saint-Quentin fork, so the
+// road mesh leaves a grass gap where the IGN ortho shows the main road going
+// straight ahead (north–SE) past the calvaire island. Build that missing
+// through-road in the same toon tarmac as the rest of the route.
+function sqdiFork(track, terrain) {
+  if (!track || !track.pts) return null;
+  const { pts, cum } = track, n = pts.length;
+  const [qx, qz] = terrain.toXZ ? terrain.toXZ(SQDI[0], SQDI[1]) : [Infinity, Infinity];
+  let iX = 0, best = 1e9;
+  for (let i = 0; i < n; i++) { const d = Math.hypot(pts[i].x - qx, pts[i].z - qz); if (d < best) { best = d; iX = i; } }
+  if (best > 80) return null;
+  const heading = (i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], L = Math.hypot(b.x - a.x, b.z - a.z) || 1; return [(b.x - a.x) / L, (b.z - a.z) / L]; };
+  let iRef = iX; while (iRef > 1 && cum[iX] - cum[iRef] < 140) iRef--;
+  const [rtx, rtz] = heading(iRef);
+  const aligned = (i) => { const [tx, tz] = heading(i); return tx * rtx + tz * rtz > 0.85; };
+  // require a short run of aligned points so the one-sample blip at the hairpin tip is ignored
+  const stable = (i) => aligned(i) && aligned(Math.min(n - 1, i + 1)) && aligned(Math.min(n - 1, i + 2));
+  let iLeave = iRef, iRejoin = -1, state = 'pre';
+  for (let i = iRef; i < iX + 40 && i < n - 2; i++) {
+    if (state === 'pre' && !aligned(i)) { iLeave = i - 1; state = 'hook'; }
+    else if (state === 'hook' && stable(i)) { iRejoin = i; break; }
+  }
+  if (iRejoin < 0 || iLeave < 1) return null;
+  const A = pts[iLeave], B = pts[iRejoin], span = Math.hypot(B.x - A.x, B.z - A.z);
+  if (span < 6) return null;
+  return { pts, cum, n, heading, rtx, rtz, iLeave, iRejoin, A, B, span };
+}
+
+export function addSqdiThroughRoad(scene, track, terrain) {
+  const fork = sqdiFork(track, terrain);
+  if (!fork) return null;
+  const { pts, cum, iLeave, iRejoin, A, B, span } = fork;
+  const n = pts.length;
+  const step = (i, dir, m) => { let d = 0, j = i; while (j + dir >= 0 && j + dir < n && d < m) { d += Math.hypot(pts[j + dir].x - pts[j].x, pts[j + dir].z - pts[j].z); j += dir; } return j; };
+  const iA = step(iLeave, -1, 4), iB = step(iRejoin, 1, 4);
+  const strip = [];
+  for (let i = iA; i <= iLeave; i++) strip.push(pts[i]);
+  const mid = Math.max(2, Math.ceil(span / 1.5));
+  for (let k = 1; k < mid; k++) {
+    const t = k / mid;
+    strip.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t });
+  }
+  for (let i = iRejoin; i <= iB; i++) strip.push(pts[i]);
+  const scum = [0];
+  for (let i = 1; i < strip.length; i++) scum.push(scum[i - 1] + Math.hypot(strip[i].x - strip[i - 1].x, strip[i].z - strip[i - 1].z));
+  buildRoad(scene, { pts: strip, cum: scum }, ROAD_WIDTH, null, false, 'toon');
+  const info = { iLeave, iRejoin, d0: +cum[iLeave].toFixed(1), d1: +cum[iRejoin].toFixed(1), span: +span.toFixed(1), A: [+A.x.toFixed(1), +A.z.toFixed(1)], B: [+B.x.toFixed(1), +B.z.toFixed(1)] };
+  window._sqdiThrough = info;
+  return info;
+}
+
 export function addBeachLane(scene, track, terrain, water = null) {
   if (!track || !track.pts) return null;
   const { pts, cum } = track, n = pts.length;
@@ -77,6 +130,15 @@ export function addBeachLane(scene, track, terrain, water = null) {
   const soft = (i, dir, m) => { const j = step(i, dir, m); const [tx, tz] = heading(j); return tx * rtx + tz * rtz > 0.7 ? i : j; };
   i0 = soft(i0, -1, 0.8); i1 = soft(i1, 1, 0.8);
   if (i1 - i0 < 4) return null;
+  // Keep the dirt off the straight-ahead tarmac: it is only the westward side branch.
+  const fork = sqdiFork({ pts, cum }, terrain);
+  const throughDist = (x, z) => {
+    if (!fork) return 99;
+    const { A, B, span } = fork, ex = B.x - A.x, ez = B.z - A.z;
+    let t = ((x - A.x) * ex + (z - A.z) * ez) / (span * span);
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(x - (A.x + ex * t), z - (A.z + ez * t));
+  };
   // One surface over the union of both legs of the hook (they run ~1 m apart, out and back), built
   // as a fine grid clipped to a soft field, so the two legs never z-fight. Normal depth test, a few
   // cm above the tarmac, kept inside the road + verge ribbons (±2.9 m) so it never hangs over the
@@ -110,7 +172,9 @@ export function addBeachLane(scene, track, terrain, water = null) {
   const RAD = (x, z) => 2.95 + 0.3 * vn(x * 0.7 + 3.1, z * 0.7);                      // ragged outer edge: covers the whole verge ribbon (±2.9 m)
   const field = (x, z) => {
     const r = q(x, z), lng = Math.min(r.along - (sA + 0.15 + 0.55 * vn(x * 1.1, z * 1.1)), (sB - 0.15 - 0.55 * vn(x * 1.1 + 9, z * 1.1)) - r.along);
-    return { r, f: Math.min(RAD(x, z) - r.d, lng), lng };
+    // stay off the through-road carriageway (half-width 2 m + a couple of cm)
+    const f = Math.min(RAD(x, z) - r.d, lng, throughDist(x, z) - 2.05);
+    return { r, f, lng };
   };
   const mix = (a, b, t) => { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
   const rgb = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
@@ -435,6 +499,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   const c = W((s0 + s1) / 2, hw + 1.5);
   (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) < 900; });
   const info = { x: c.x, z: c.z, s0, s1, side, tris: sand.tris + solid.tris + rocks.tris * 2 };
+  info.through = addSqdiThroughRoad(scene, terrain._track, terrain);
   info.lane = addBeachLane(scene, terrain._track, terrain, water);
   info.calvaire = addSqdiCalvaire(scene, terrain, terrain._track);
   if (info.lane) info.tris += info.lane.tris;
