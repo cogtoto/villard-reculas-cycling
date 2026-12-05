@@ -24,6 +24,7 @@ import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
 import { buildTcx, saveFile, saveBlob, toLatLon } from './export.js';
+import { version as APP_VERSION } from './package.json';
 import { recentHeartRate } from './hr-telemetry.js';
 import { renderHighlight } from './highlight.js';
 import { startERGMode, stopERGMode, updateTargetPower, adjustTargetPower, isERGActive, initializeERGMode } from './erg-mode.js';
@@ -560,9 +561,7 @@ function showStats(label = 'ride paused') {
     const base = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10);
     const name = base + '.tcx';
     try {
-      // Get current version from package.json or default
-      const appVersion = '0.5.47';
-      const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: appVersion }));
+      const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: APP_VERSION }));
       const ready = ridePhotos.readyPhotos();
       for (let i = 0; i < ready.length; i++) {
         await saveBlob(`${base}_photo${i + 1}.jpg`, ready[i].blob);

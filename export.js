@@ -1,3 +1,4 @@
+import { version as APP_VERSION } from './package.json';
 // Export de la sortie au format TCX (Garmin Connect / Strava : puissance, cadence, vitesse, altitude, GPS).
 import { Capacitor } from '@capacitor/core';
 export { recentHeartRate, HR_MAX_AGE_MS, telemetryFromCompanion, applyTelemetryToGameState } from './hr-telemetry.js';
@@ -9,7 +10,7 @@ export function toLatLon(origin, x, z) {
 }
 
 // samples : [{ t (ms epoch), lat, lon, alt, dist (m), w, cad, v (m/s), hr? (bpm) }]
-export function buildTcx(samples, { name = 'Velo Virtuel ride', version = '0.5.47' } = {}) {
+export function buildTcx(samples, { name = 'Velo Virtuel ride', version = APP_VERSION } = {}) {
   const iso = (t) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
   const s0 = samples[0], sN = samples[samples.length - 1];
   const secs = (sN.t - s0.t) / 1000, avgW = samples.reduce((a, s) => a + s.w, 0) / samples.length;
