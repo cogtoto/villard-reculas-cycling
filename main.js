@@ -23,7 +23,8 @@ import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
-import { buildTcx, saveFile, saveBlob, toLatLon } from './export.js';
+import { Capacitor } from '@capacitor/core';
+import { buildTcx, saveFile, saveBlob, triggerBrowserDownload, toLatLon } from './export.js';
 import { version as APP_VERSION } from './package.json';
 import { recentHeartRate } from './hr-telemetry.js';
 import { renderHighlight } from './highlight.js';
@@ -560,23 +561,34 @@ function showStats(label = 'ride paused') {
     const routeName = ROUTES[selectedRoute].name;
     const base = routeName.replace(/[^a-z0-9]+/gi, '_') + '_' + new Date(S.t0).toISOString().slice(0, 10);
     const name = base + '.tcx';
+    const photoBlob = (ridePhotos.readyPhotos()[0] && ridePhotos.readyPhotos()[0].blob)
+      || (window._hlResult && window._hlResult.poster)
+      || null;
+    const photoName = `${base}_photo1.jpg`;
+    const photoNote = photoBlob ? ' and 1 ride photo' : '';
+    const afterImport = photoBlob ? ' Add the photo to the activity on Garmin Connect after import.' : '';
     try {
-      const how = await saveFile(name, buildTcx(S.samples, { name: routeName, version: APP_VERSION }));
-      const ready = ridePhotos.readyPhotos();
-      for (let i = 0; i < ready.length; i++) {
-        await saveBlob(`${base}_photo${i + 1}.jpg`, ready[i].blob);
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      const photoNote = ready.length
-        ? (ready.length === 1 ? ' and 1 ride photo' : ` and ${ready.length} ride photos`)
-        : '';
-      if (how.startsWith('Saved to')) {
-        msg.textContent = `✓ ${how}${photoNote} — also shared. Add the photos to the activity on Garmin Connect after import.`;
+      const tcx = buildTcx(S.samples, { name: routeName, version: APP_VERSION });
+      if (Capacitor.isNativePlatform()) {
+        const how = await saveFile(name, tcx);
+        if (photoBlob) await saveBlob(photoName, photoBlob);
+        if (how.startsWith('Saved to')) {
+          msg.textContent = `✓ ${how}${photoNote} — also shared.${afterImport}`;
+        } else {
+          msg.textContent = (how === 'shared'
+            ? '✓ Shared to Garmin Connect / Drive / Email'
+            : '✓ Downloaded — import the TCX into Garmin Connect')
+            + (photoBlob ? photoNote + '.' + afterImport : '');
+        }
       } else {
-        msg.textContent = (how === 'shared'
-          ? '✓ Shared to Garmin Connect / Drive / Email'
-          : '✓ Downloaded — import the TCX into Garmin Connect')
-          + (ready.length ? photoNote + '. Add the photos to the activity after import.' : '');
+        // Fire the TCX download in this user-gesture turn, then the photo after a
+        // short delay so Chromium/Firefox accept the second file (same <ride>_photo1.jpg
+        // name the Garmin import flow looks for).
+        triggerBrowserDownload(name, tcx, 'application/vnd.garmin.tcx+xml');
+        if (photoBlob) setTimeout(() => triggerBrowserDownload(photoName, photoBlob, 'image/jpeg'), 400);
+        msg.textContent = (photoBlob
+          ? '✓ Downloaded — import the TCX into Garmin Connect and add the photo to the activity after import.'
+          : '✓ Downloaded — import the TCX into Garmin Connect');
       }
       btn.textContent = '✓ Exported'; btn.disabled = false;
     } catch (e) {
@@ -637,10 +649,9 @@ async function makeHighlight(format = 'landscape', { download = true } = {}) {
     window._hlResult = res;
     const url = URL.createObjectURL(res.blob);
     $('hl-preview').innerHTML = `<video src="${url}" controls autoplay muted loop playsinline></video>
-      <div class="hl-actions" style="margin-top:8px;text-align:right"><a class="vv-b" style="background:#2e86de;text-decoration:none;display:inline-block" href="${url}" download="${base}.${res.ext}">⬇ Download video (${res.ext.toUpperCase()})</a>
-      ${res.poster ? `<a class="vv-b" style="background:#8e44ad;text-decoration:none;display:inline-block" href="${URL.createObjectURL(res.poster)}" download="${base}.jpg">⬇ Photo for Garmin</a>` : ''}</div>`;
+      <div class="hl-actions" style="margin-top:8px;text-align:right"><a class="vv-b" style="background:#2e86de;text-decoration:none;display:inline-block" href="${url}" download="${base}.${res.ext}">⬇ Download video (${res.ext.toUpperCase()})</a></div>`;
     msg.textContent = `✓ ${res.seconds} s · ${res.width}×${res.height} · ${res.ext.toUpperCase()} · rendered in ${(res.renderMs / 1000).toFixed(1)} s. `
-      + 'Garmin Connect only accepts photos on activities: add the photo there, and post the video to Strava (≤ 30 s) or social media.';
+      + 'Download for Garmin already includes a ride photo with the TCX. Post the video to Strava (≤ 30 s) or social media.';
     void download;
     return res;
   } catch (e) {

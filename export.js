@@ -73,6 +73,20 @@ ${tp}
 `;
 }
 
+// Immediate <a download> click. Used so a second file can be scheduled with setTimeout
+// from the same user-gesture turn (Chromium/Firefox otherwise block the follow-up).
+export function triggerBrowserDownload(filename, data, mime) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+  return 'downloaded';
+}
+
 // Navigateur : téléchargement ; Android : fichier en cache + feuille de partage + copie visible dans Downloads
 export async function saveFile(filename, text) {
   if (Capacitor.isNativePlatform()) {
@@ -122,11 +136,7 @@ export async function saveFile(filename, text) {
     
     return downloadPath ? `Saved to Documents/VeloVirtuel/${filename}` : 'shared';
   }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/vnd.garmin.tcx+xml' }));
-  a.download = filename; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  return 'downloaded';
+  return triggerBrowserDownload(filename, text, 'application/vnd.garmin.tcx+xml');
 }
 
 async function blobToBase64(blob) {
