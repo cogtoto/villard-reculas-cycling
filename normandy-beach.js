@@ -392,6 +392,120 @@ export function addSqdiCalvaire(scene, terrain, track = null) {
   return info;
 }
 
+
+// Statue de la Vierge at the foot of the descent into Saint-Quentin-des-Isles.
+// monvillagenormand.fr n° 2270160 publishes GPS 49.051361, 0.577621 — that
+// point sits on the carriageway at the north kerb of the hairpin. The IGN
+// ortho shows the white figure in the centre of the circular gravel bed in
+// the inside corner of the U-bend, ~11 m south of the published point
+// (bright-pixel centroid of the statue on the 80 m ORTHOPHOTOS crop).
+const SQDI_VIERGE = [0.5776452, 49.0512637];
+
+export function addSqdiVierge(scene, terrain, track = null) {
+  if (!terrain || !terrain.toXZ) return null;
+  let [x, z] = terrain.toXZ(SQDI_VIERGE[0], SQDI_VIERGE[1]);
+  const near = (xx, zz) => {
+    if (!track || !track.pts) return { x: xx, z: zz, d: terrain.distTo ? terrain.distTo(xx, zz) : 99, nx: 0, nz: 0, i: -1 };
+    let iN = 0, best = 1e9;
+    for (let i = 0; i < track.pts.length; i++) { const d = Math.hypot(track.pts[i].x - xx, track.pts[i].z - zz); if (d < best) { best = d; iN = i; } }
+    const p = track.pts[iN], dx = xx - p.x, dz = zz - p.z, L = Math.hypot(dx, dz) || 1;
+    return { x: xx, z: zz, d: best, nx: dx / L, nz: dz / L, i: iN };
+  };
+  let q = near(x, z);
+  if (q.d < 4.6) { x += q.nx * (4.6 - q.d); z += q.nz * (4.6 - q.d); q = near(x, z); }
+  // Face the descent approach on the west arm of the hairpin (raw GPX ~9.10–9.15 km,
+  // +~95 m after the Chemin du Lys prepend), so she reads from the ride camera.
+  let yaw = 0;
+  if (track && track.pts && track.cum) {
+    let iM = -1, bM = 1e9;
+    for (let i = 0; i < track.pts.length; i++) {
+      if (track.cum[i] < 9190 || track.cum[i] > 9242) continue;
+      const d = Math.hypot(track.pts[i].x - x, track.pts[i].z - z);
+      if (d < bM) { bM = d; iM = i; }
+    }
+    if (iM >= 0) yaw = Math.atan2(track.pts[iM].x - x, track.pts[iM].z - z);
+  }
+  const g = terrain.heightAt ? terrain.heightAt(x, z) : 0;
+  const nat = terrain.naturalAt ? terrain.naturalAt(x, z) : g;
+  const roadY = (q.i >= 0) ? track.pts[q.i].y : nat;
+  const y0 = Math.max(g, nat, roadY - 0.3) - 0.02;
+  const acc = new Acc();
+  const box = (w, h, d, lx, ly, lz, col, ry = 0, tilt = 0) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = x + lx * c + lz * s, wz = z - lx * s + lz * c;
+    acc.add(new THREE.BoxGeometry(w, h, d), wx, y0 + ly, wz, yaw + ry, 1, 1, 1, col, tilt);
+  };
+  const sph = (r, lx, ly, lz, col, sy = 1, segs = 6) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = x + lx * c + lz * s, wz = z - lx * s + lz * c;
+    acc.add(new THREE.SphereGeometry(r, segs, Math.max(4, segs - 1)), wx, y0 + ly, wz, yaw, 1, sy, 1, col);
+  };
+  // White painted stone pedestal (blessed 23 June 1932), Lourdes Virgin, pale blue mantle,
+  // gravel disc and pink roses as on monvillagenormand photos 227000308–312 and the IGN ortho.
+  const ST = 0xece8e0, STD = 0xd4cfc4, STL = 0xf6f3ec, WR = 0xf3efe8, WRD = 0xe6e0d6;
+  const BL = 0x7a9dc4, BLD = 0x5d7fa8, SK = 0xead8c4, PK = 0xe56d8a, PKL = 0xf08aa3;
+  const LF = 0x3a6b38, LFD = 0x2d542c, GV = 0xcbb99a, GVD = 0xb9a686;
+  // circular gravel bed (~8 m across, staying on the island)
+  acc.add(new THREE.CylinderGeometry(3.9, 3.9, 0.05, 18), x, y0 + 0.02, z, 0, 1, 1, 1, GV);
+  // a slightly darker inner ring so the pad reads from a ride-height camera
+  acc.add(new THREE.CylinderGeometry(2.15, 2.15, 0.04, 14), x, y0 + 0.04, z, 0, 1, 1, 1, GVD);
+  // three white steps + shaft with recessed inscribed panels + moulded cap
+  box(1.22, 0.18, 1.22, 0, 0.11, 0, STD);
+  box(1.02, 0.14, 1.02, 0, 0.27, 0, ST);
+  box(0.86, 0.12, 0.86, 0, 0.40, 0, STL);
+  box(0.70, 0.92, 0.60, 0, 0.92, 0, ST);
+  box(0.50, 0.62, 0.04, 0, 0.94, 0.32, STD);   // front inscribed panel
+  box(0.50, 0.62, 0.04, 0, 0.94, -0.32, STD);
+  box(0.04, 0.62, 0.42,  0.37, 0.94, 0, STD);
+  box(0.04, 0.62, 0.42, -0.37, 0.94, 0, STD);
+  box(0.86, 0.10, 0.76, 0, 1.43, 0, STL);
+  box(0.74, 0.08, 0.64, 0, 1.52, 0, ST);
+  const cyl = (rt, rb, h, lx, ly, lz, col, segs = 8) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = x + lx * c + lz * s, wz = z - lx * s + lz * c;
+    acc.add(new THREE.CylinderGeometry(rt, rb, h, segs), wx, y0 + ly, wz, yaw, 1, 1, 1, col);
+  };
+  // white plinth (the real one has a painted floral band; keep it stone so it doesn't read as a belt)
+  box(0.38, 0.08, 0.32, 0, 1.60, 0.02, STL);
+  // figure — ~1.7 m, tapered robe, hands joined, hooded veil, pale-blue mantle, facing +Z
+  cyl(0.16, 0.24, 1.04, 0, 2.14, 0.02, WR, 8);       // flared robe
+  box(0.26, 0.24, 0.18, 0, 2.62, 0.06, WR);          // bodice
+  box(0.36, 0.10, 0.18, 0, 2.76, 0.03, WRD);         // shoulders
+  box(0.14, 0.72, 0.13,  0.14, 2.28, 0.10, BL);      // mantle, her left, visible from the front
+  box(0.11, 0.52, 0.12, -0.13, 2.34, 0.10, BLD);
+  box(0.30, 0.10, 0.18, 0, 2.22, 0.13, BL);          // sash
+  box(0.065, 0.28, 0.065, -0.12, 2.58, 0.16, WR, 0, 0.40);
+  box(0.065, 0.28, 0.065,  0.12, 2.58, 0.16, WR, 0, -0.40);
+  box(0.06, 0.14, 0.08, -0.035, 2.46, 0.24, SK);     // joined hands
+  box(0.06, 0.14, 0.08,  0.035, 2.46, 0.24, SK);
+  box(0.06, 0.07, 0.06, 0, 2.84, 0.06, SK);          // neck
+  sph(0.155, 0, 3.02, 0.00, WR, 1.28, 8);            // hood around the head
+  sph(0.085, 0, 2.98, 0.11, SK, 1.15, 7);            // face inset in the hood, slightly forward
+  sph(0.12, 0, 3.16, 0.03, WR, 0.62, 7);             // veil cap
+  cyl(0.16, 0.22, 0.50, 0, 2.70, -0.03, WR, 8);      // veil falling to the shoulders
+  box(0.14, 0.50, 0.10,  0.14, 2.70, 0.00, WR);      // side lappets
+  box(0.14, 0.50, 0.10, -0.14, 2.70, 0.00, WR);
+  box(0.28, 0.50, 0.12, 0, 2.68, -0.12, WR);         // veil down the back
+  // pink roses and foliage around the lowest step (photos show roses at the base)
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + 0.2;
+    const rr = 0.78 + (i % 3) * 0.14;
+    const lx = Math.sin(a) * rr, lz = Math.cos(a) * rr;
+    sph(0.15 + (i % 2) * 0.03, lx, 0.28, lz, (i % 2) ? PK : PKL, 0.85, 5);
+    sph(0.16, lx * 1.05, 0.18, lz * 1.05, (i % 3) ? LF : LFD, 0.7, 5);
+  }
+  const mat = toonMat({ vertexColors: true });
+  const m = acc.mesh(mat); m.castShadow = true; m.receiveShadow = true; m.updateMatrix();
+  const ol = makeOutline(m); ol.matrixAutoUpdate = false; ol.updateMatrix();
+  const grp = new THREE.Group(); grp.add(m, ol); scene.add(grp);
+  (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { grp.visible = Math.hypot(x - cam.position.x, z - cam.position.z) < 900; });
+  terrain.reserved = terrain.reserved || [];
+  terrain.reserved.push({ x, z, r: 5.0, vierge: true });
+  const info = { lon: SQDI_VIERGE[0], lat: SQDI_VIERGE[1], x: +x.toFixed(2), z: +z.toFixed(2), y: +y0.toFixed(2), dRoad: +q.d.toFixed(2), yaw: +yaw.toFixed(3), tris: Math.round(acc.tris), source: 'monvillagenormand.fr #2270160 + IGN ortho (island centre, not the published kerb GPS)' };
+  window._sqdiVierge = info;
+  return info;
+}
+
 export function addRiverBeach(scene, water, terrain, grid, bridges) {
   if (!water || !water.toXZ || !bridges || !bridges.length) return null;
   const [qx, qz] = water.toXZ(SQDI[0], SQDI[1]);
@@ -502,6 +616,7 @@ export function addRiverBeach(scene, water, terrain, grid, bridges) {
   info.through = addSqdiThroughRoad(scene, terrain._track, terrain);
   info.lane = addBeachLane(scene, terrain._track, terrain, water);
   info.calvaire = addSqdiCalvaire(scene, terrain, terrain._track);
+  info.vierge = addSqdiVierge(scene, terrain, terrain._track);
   if (info.lane) info.tris += info.lane.tris;
   window._riverBeach = info;
   return info;

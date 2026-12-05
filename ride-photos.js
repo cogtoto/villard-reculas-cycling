@@ -971,7 +971,7 @@ export function renderPhotoThumbs(el, photos) {
     return `<figure class="rp-card rp-empty"><div class="rp-ph">${st}</div><figcaption>Photo ${i + 1} · ${p.label || ''}</figcaption></figure>`;
   }).join('');
   const note = ready.length
-    ? 'These download with your TCX file. Add them to the activity on Garmin Connect after import.'
+    ? 'The first photo downloads automatically with Download for Garmin (as <ride>_photo1.jpg). Add it to the activity on Garmin Connect after import.'
     : 'Scenic photos are taken automatically during the ride.';
   el.innerHTML = `<div class="st-sec">Ride photos</div><div class="rp-grid">${cards}</div><div class="rp-note">${note}</div>`;
 }
