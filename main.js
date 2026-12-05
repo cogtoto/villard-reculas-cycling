@@ -46,12 +46,18 @@ const ROUTES = {
     loop: false,
     dem: { meta: '/dem-villard.json', bin: '/dem-villard.bin' },
     // realTerrain disabled - using v0.5.11 procedural relief (correct proportions)
-    setupTerrain: (scene, track, dem) => buildAlpineTerrain(scene, track, dem),
+    preload: () => fetch('/villard-ign-buildings.json').then((r) => r.json()).catch((e) => { console.warn('Villard IGN footprints', e); return null; }),
+    setupTerrain: (scene, track, dem, ign) => {
+      const t = buildAlpineTerrain(scene, track, dem);
+      t.ignBuildings = ign && ign.buildings;
+      return t;
+    },
     setupAtmosphere: (scene, renderer, sun, sunDir) => alpineAtmosphere(scene, renderer, sun, sunDir),
     roadStyle: 'natural',
     setupDecor: (scene, track, terrain) => {
       addClouds(scene, terrain.center, terrain.span * 3, 3200);
-      const ch = addChalets(scene, track, terrain);
+      window._terrain = terrain;
+      const ch = addChalets(scene, track, terrain, { ignBuildings: terrain.ignBuildings });
       console.log('Chalets:', ch.village, 'village ·', ch.hamlets, 'hamlets');
       const finishChalet = addFinishChalet(scene, track, terrain);
       window._finishChalet = finishChalet;

@@ -293,10 +293,146 @@ function pickVariant() {
   return 4;
 }
 
+
+// Village chalets on IGN BD TOPO footprints (position, yaw, size). The building
+// body stays just off the tarmac so the road stays visible; the 16 m veg corridor
+// is not applied here — real chalets sit close to the lane.
+const IGN_ROAD_CLEAR = 2.2;
+
+export function planVillageFromIGN(track, terrain, buildings, { rng = rand } = {}) {
+  const list = [];
+  if (!buildings || !buildings.length || !terrain || !track || !track.origin) return list;
+  const o = track.origin;
+  const Rearth = 6371000, kLat = Math.cos((o.lat0 * Math.PI) / 180);
+  const toXZ = (lat, lon) => [
+    ((lon - o.lon0) * Math.PI / 180) * Rearth * kLat,
+    -((lat - o.lat0) * Math.PI / 180) * Rearth
+  ];
+
+  const { pts } = track;
+  const nearestRoad = (x, z) => {
+    let best = pts[0], bestDist = Infinity;
+    const step = Math.max(1, Math.floor(pts.length / 500));
+    for (let i = 0; i < pts.length; i += step) {
+      const p = pts[i];
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < bestDist) { bestDist = d; best = p; }
+    }
+    // densify a little around the current best
+    const i0 = Math.max(0, pts.indexOf(best) - step);
+    for (let i = i0; i < Math.min(pts.length, i0 + step * 2); i++) {
+      const p = pts[i];
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < bestDist) { bestDist = d; best = p; }
+    }
+    return best;
+  };
+
+  const pickFor = (len, wid) => {
+    let best = 0, bestS = 1e9;
+    for (let i = 0; i < VARIANTS.length; i++) {
+      const v = VARIANTS[i];
+      const score = Math.abs(Math.log(len / v.W)) + Math.abs(Math.log(wid / v.D));
+      if (score < bestS) { bestS = score; best = i; }
+    }
+    const v = VARIANTS[best];
+    const sx = Math.max(0.7, Math.min(1.5, len / v.W));
+    const sz = Math.max(0.7, Math.min(1.5, wid / v.D));
+    return { variantIdx: best, sx, sz, W: v.W * sx, D: v.D * sz };
+  };
+
+  const bodyMinDist = (x, z, rot, W, D) => {
+    const hw = W / 2, hd = D / 2;
+    let min = terrain.distTo(x, z);
+    for (const [a, b] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], [0, hd], [0, -hd], [hw, 0], [-hw, 0]]) {
+      const p = footprintWorld(x, z, rot, a, b);
+      const d = terrain.distTo(p.x, p.z);
+      if (d < min) min = d;
+    }
+    return min;
+  };
+
+  const bodyOverlap = (ax, az, aRot, aW, aD, bx, bz, bRot, bW, bD) => {
+    // SAT on the building body only (no roof-overhang padding) so tight village rows stay
+    const corners = (x, z, rot, hw, hd) => {
+      const out = [];
+      for (const [lx, lz] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]) {
+        const p = footprintWorld(x, z, rot, lx, lz);
+        out.push([p.x, p.z]);
+      }
+      return out;
+    };
+    const pad = 0.2;
+    const A = corners(ax, az, aRot, aW / 2 + pad, aD / 2 + pad);
+    const B = corners(bx, bz, bRot, bW / 2 + pad, bD / 2 + pad);
+    const axes = [
+      [Math.cos(aRot), -Math.sin(aRot)],
+      [Math.sin(aRot), Math.cos(aRot)],
+      [Math.cos(bRot), -Math.sin(bRot)],
+      [Math.sin(bRot), Math.cos(bRot)]
+    ];
+    for (const [ux, uz] of axes) {
+      let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+      for (const [px, pz] of A) {
+        const pr = px * ux + pz * uz;
+        if (pr < minA) minA = pr;
+        if (pr > maxA) maxA = pr;
+      }
+      for (const [px, pz] of B) {
+        const pr = px * ux + pz * uz;
+        if (pr < minB) minB = pr;
+        if (pr > maxB) maxB = pr;
+      }
+      if (maxA < minB || maxB < minA) return false;
+    }
+    return true;
+  };
+
+  for (const b of buildings) {
+    const xz = toXZ(b.lat, b.lon);
+    let x = xz[0], z = xz[1];
+    const picked = pickFor(b.len, b.wid);
+    let rot = (b.angDeg * Math.PI) / 180;
+    const road = nearestRoad(x, z);
+    const fx = Math.sin(rot), fz = Math.cos(rot);
+    if (fx * (road.x - x) + fz * (road.z - z) < 0) rot += Math.PI;
+    let d = bodyMinDist(x, z, rot, picked.W, picked.D);
+    if (d < IGN_ROAD_CLEAR) {
+      const nx = x - road.x, nz = z - road.z, L = Math.hypot(nx, nz) || 1;
+      const push = IGN_ROAD_CLEAR - d + 0.15;
+      x += (nx / L) * push;
+      z += (nz / L) * push;
+      d = bodyMinDist(x, z, rot, picked.W, picked.D);
+      if (d < IGN_ROAD_CLEAR - 0.25) continue;
+    }
+    let hit = false;
+    for (const other of list) {
+      if (bodyOverlap(x, z, rot, picked.W, picked.D, other.x, other.z, other.rot, other.W, other.D)) { hit = true; break; }
+    }
+    if (hit) continue;
+    let y = Infinity;
+    for (const [a, bb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = footprintWorld(x, z, rot, a * picked.W / 2, bb * picked.D / 2);
+      y = Math.min(y, terrain.heightAt(p.x, p.z));
+    }
+    list.push({
+      x, z, y: y - 0.1, rot,
+      variant: picked.variantIdx,
+      W: picked.W, D: picked.D,
+      sx: picked.sx, sz: picked.sz,
+      woodShade: rng(),
+      roofShade: rng(),
+      ign: true
+    });
+  }
+  return list;
+}
+
 export function planChaletPlacements(track, terrain, {
   village = 42,
   hamlets = 36,
-  rng = rand
+  rng = rand,
+  ignBuildings = null
 } = {}) {
   seed = 4242;
   const { pts, cum, length } = track;
@@ -362,7 +498,11 @@ export function planChaletPlacements(track, terrain, {
     return add(x, z, rot, variantIdx);
   };
 
-  // --- Village: a few tight clusters around the finish (Villard-Reculas) ---
+  // --- Village: real IGN BD TOPO footprints when available, else procedural clusters ---
+  if (ignBuildings && ignBuildings.length) {
+    const ignList = planVillageFromIGN(track, terrain, ignBuildings, { rng });
+    list.push(...ignList);
+  }
   const clusterSpecs = [
     { r: 70, spread: 28, n: 7, ang: 0.4 },
     { r: 95, spread: 32, n: 8, ang: 1.6 },
@@ -372,6 +512,7 @@ export function planChaletPlacements(track, terrain, {
     { r: 80, spread: 24, n: 6, ang: 5.6 }
   ];
   for (const spec of clusterSpecs) {
+    if (ignBuildings && ignBuildings.length) break;
     if (list.length >= village) break;
     // Nudge the cluster off the road: try a few angles around the hint
     let cx, cz, found = false;
@@ -390,8 +531,8 @@ export function planChaletPlacements(track, terrain, {
     }
   }
 
-  // Fill remaining village slots with a slightly looser ring
-  for (let attempts = 0; attempts < 2500 && list.length < village; attempts++) {
+  // Fill remaining village slots with a slightly looser ring (procedural fallback only)
+  for (let attempts = 0; attempts < 2500 && list.length < village && !(ignBuildings && ignBuildings.length); attempts++) {
     const angle = rng() * Math.PI * 2;
     const r = 50 + rng() * 200;
     tryPlace(finish.x + Math.cos(angle) * r, finish.z + Math.sin(angle) * r, VILLAGE_MIN_SEP, 0.3);
@@ -417,6 +558,8 @@ export function planChaletPlacements(track, terrain, {
       const along = (rng() - 0.5) * 18;
       const x = pt.x - (tz / tlen) * side * offset + (tx / tlen) * along;
       const z = pt.z + (tx / tlen) * side * offset + (tz / tlen) * along;
+      // keep climb hamlets out of the real village around the finish
+      if ((x - finish.x) ** 2 + (z - finish.z) ** 2 < 320 * 320) continue;
       if (tryPlace(x, z, HAMLET_MIN_SEP, 0.25)) placed++;
     }
   }
@@ -427,6 +570,7 @@ export function planChaletPlacements(track, terrain, {
 export function addChalets(scene, track, terrain, opts = {}) {
   seed = 4242;
   const { list, village, hamlets } = planChaletPlacements(track, terrain, opts);
+  window._villardChalets = { village, hamlets, total: list.length, ign: !!(opts.ignBuildings && opts.ignBuildings.length) };
 
   console.log(`Placed ${village} chalets in the finish village`);
   console.log(`Placed ${hamlets} chalets in hamlets, total: ${list.length}`);
@@ -482,6 +626,7 @@ export function addChalets(scene, track, terrain, opts = {}) {
       instances.forEach((chalet, i) => {
         quat.setFromAxisAngle(up, chalet.rot);
         pos.set(chalet.x, chalet.y, chalet.z);
+        scale.set(chalet.sx || 1, 1, chalet.sz || 1);
         matrix.compose(pos, quat, scale);
         mesh.setMatrixAt(i, matrix);
         if (partName === 'wood') {

@@ -395,7 +395,7 @@ export function buildAlpineTerrain(scene, track, dem) {
   }
 
   const isLand = (x, z) => waterAt(x, z) ? false : slopeAt(x, z) < 0.35 && classify(x, z) !== 'rock' && classify(x, z) !== 'snow';
-  return { land, isLand, classify, distTo, heightAt, slopeAt, forestMask, waterAt, WL, houses: [], center: c, span: Math.max(size.x, size.z), minY, roadIndex: field.roadIndex, surfaceAt };
+  return { land, isLand, classify, distTo, heightAt, slopeAt, forestMask, waterAt, WL, houses: [], center: c, span: Math.max(size.x, size.z), minY, roadIndex: field.roadIndex, surfaceAt, toXZ };
 }
 
 // ---------- Brume de vallée (inspirée de three.js webgpu_custom_fog, portée en WebGL) ----------
