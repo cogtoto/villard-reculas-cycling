@@ -19,6 +19,7 @@ import { addNormandyChurches } from './normandy-churches.js';
 import { addNormandyWorld } from './normandy-world.js';
 import { addMareGirouette, createIntro, createArrival, homeFinishDistance } from './normandy-maregirouette.js';
 import { extendTrackAlongCheminDuLys, addCheminDuLysLane, roadTrackFor } from './normandy-chemin-lys.js';
+import { planNormandyForest, installForestMask, addNormandyForest } from './normandy-forest.js';
 import { addGraniteCoast } from './coast-rocks.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
@@ -86,11 +87,14 @@ const ROUTES = {
       try { villages = await (await fetch('/normandy-villages.json')).json(); } catch (e) { console.warn('villages', e); }
       if (progress) await progress('La Mare-Girouette…', 0.55);
       addMareGirouette(scene, track, terrain); // the start house + garden (reserves its plot first)
+      const forestPlan = planNormandyForest(track); // ~300 m of woodland just after the right turn out of the Mare-Girouette lane
+      installForestMask(terrain, forestPlan);       // keeps fences, verge flowers and hedges out of that stretch
       if (progress) await progress('Villages and farms…', 0.6);
       const w = addNormandyWorld(scene, track, terrain, villages, terrain.ign);
       console.log('Toon world:', JSON.stringify(w.stats));
       if (progress) await progress('Trees and hedges…', 0.8);
       console.log('Vegetation:', addNormandyVegetation(scene, track, terrain), 'instances');
+      addNormandyForest(scene, track, terrain, forestPlan);
       if (!terrain.ign) console.log('Churches:', addNormandyChurches(scene, track, terrain, w.churchSites)); // IGN: real churches are landmarks
       // Cows: now low-poly toon Normandes baked in the world tiles (normandy-world.js)
     },

@@ -312,7 +312,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = [], ign =
   // real side lanes first (buildings, fences, trees keep off them)
   const lanes = ign && ign.lanes ? addLanes(scene, ign, terrain) : null;
   if (lanes) { stats.lanes = lanes.stats; terrain.onLane = lanes.hit; }
-  const blocked = (x, z) => (terrain.wet && terrain.wet(x, z, 0.6)) || (lanes && lanes.hit(x, z, 0.3));
+  const blocked = (x, z) => (terrain.wet && terrain.wet(x, z, 0.6)) || (lanes && lanes.hit(x, z, 0.3)) || (terrain.noProps && terrain.noProps(x, z));
   const ground = (x, z, w, d, rot) => {
     let y = Infinity; const c = Math.cos(rot), s = Math.sin(rot);
     for (const [lx, lz] of [[0, 0], [w / 2, d / 2], [-w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]]) y = Math.min(y, terrain.heightAt(x + lx * c + lz * s, z - lx * s + lz * c));

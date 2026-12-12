@@ -260,6 +260,7 @@ export function buildNormandyTerrain(scene, track, dem, ign = null) {
   const isLand = (x, z) => slopeAt(x, z) < 0.35 && classify(x, z) !== 'hedgerow' && (!water || water.wetDist(x, z) > 2);
   const T = { land, isLand, classify, fieldKind, distTo, heightAt, slopeAt, orchardMask, hedgeAt, houses: [], center: c, span: Math.max(size.x, size.z), water, naturalAt, _track: track, toXZ: makeProj(track.origin).toXZ };
   // wet(x,z,m): true when a point is within m metres of water (rivers, brooks, lakes)
+  T.heightTri = heightTri; // exact rendered ground height (the 30 m grid is split into triangles)
   T.wet = (x, z, m = 1) => !!water && water.wetDist(x, z) < m;
   T.ign = ign;
   T.roadQ = water ? water.road : makeRoadQuery(track);
@@ -371,6 +372,7 @@ export function addNormandyVegetation(scene, track, terrain, maxField = 6500) {
       const p = along(d), off = side * (5.6 + rand() * 0.8);
       const x = p.x - p.tz * off, z = p.z + p.tx * off;
       if (terrain.distTo(x, z) < 3.5) continue;
+      if (terrain.noProps && terrain.noProps(x, z)) continue; // woodland stretch (normandy-forest.js)
       if (nearHouse(x, z, 70)) continue;
       const y = terrain.heightAt(x, z);
       roadHedges.push({ x, y: y - 0.15, z, s: 0.75 + rand() * 0.3, r: Math.atan2(-p.tz, p.tx) + (rand() - 0.5) * 0.25 });
@@ -383,6 +385,7 @@ export function addNormandyVegetation(scene, track, terrain, maxField = 6500) {
     const p = pts[Math.floor(rand() * pts.length)];
     const a = rand() * Math.PI * 2, r = 9 + Math.pow(rand(), 1.5) * 1100;
     const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+    if (terrain.noProps && terrain.noProps(x, z)) continue;
     const zc = terrain.classify(x, z);
     if (zc === 'hedgerow') {
       if (terrain.distTo(x, z) < 8 || nearHouse(x, z, 65)) continue;
