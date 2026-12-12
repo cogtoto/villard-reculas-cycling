@@ -411,37 +411,40 @@ export function dogParts() {
   const body = new B(), head = new B(), tail = new B();
   const { tan, black, white, ear, collar, nose, eye } = DOGC;
   // coat on the torso: white belly/chest, tan flanks and haunch, black saddle over the back, tan neck
-  const coat = (x, y, z) => {
+  const coat = (x, y0, z) => {
+    const y = y0 - 0.05; // the torso rides 5 cm higher on longer legs; keep the markings where they were
     let c = mix(tan, black, sstep(0.335, 0.37, y) * sstep(0.22, 0.15, z) * sstep(-0.36, -0.27, z)); // saddle over the back
     c = mix(c, white, sstep(0.235, 0.19, y));                                                            // belly
     c = mix(c, white, sstep(0.22, 0.27, z) * sstep(0.37, 0.31, y));                                      // chest + front of the shoulders
     return c;
   };
-  ell(body, 0, 0.285, 0.14, 0.122, 0.145, 0.205, coat, 0, 0, 20, 14);      // chest / ribcage
-  ell(body, 0, 0.29, -0.13, 0.115, 0.13, 0.215, coat, 0, 0, 20, 14);       // loin + hindquarters
-  ell(body, 0, 0.41, 0.275, 0.088, 0.115, 0.105, (x, y, z) => mix(tan, white, sstep(0.36, 0.3, y) * 0.9), 0.6, 0, 12, 9); // thick neck rising forward
+  // slim beagle build: deep but narrow chest, tucked-up waist, longer legs (was a chubby, short-legged pup)
+  ell(body, 0, 0.335, 0.14, 0.088, 0.115, 0.2, coat, 0, 0, 20, 14);       // chest / ribcage
+  ell(body, 0, 0.34, -0.115, 0.062, 0.078, 0.2, coat, 0, 0, 20, 14);       // tucked loin
+  ell(body, 0, 0.335, -0.2, 0.078, 0.095, 0.11, coat, 0, 0, 16, 11);      // hindquarters
+  ell(body, 0, 0.45, 0.275, 0.066, 0.1, 0.1, (x, y, z) => mix(tan, white, sstep(0.41, 0.35, y) * 0.9), 0.6, 0, 12, 9); // neck rising forward
   // collar (torus around the neck)
-  const tm = new THREE.Matrix4().compose(new THREE.Vector3(0, 0.45, 0.305), new THREE.Quaternion().setFromEuler(new THREE.Euler(-(Math.PI / 2 - 0.6), 0, 0)), new THREE.Vector3(1, 1, 1));
-  paint(body, new THREE.TorusGeometry(0.083, 0.017, 6, 16), tm, () => collar);
+  const tm = new THREE.Matrix4().compose(new THREE.Vector3(0, 0.485, 0.305), new THREE.Quaternion().setFromEuler(new THREE.Euler(-(Math.PI / 2 - 0.6), 0, 0)), new THREE.Vector3(1, 1, 1));
+  paint(body, new THREE.TorusGeometry(0.074, 0.016, 6, 16), tm, () => collar);
   for (const sx of [-1, 1]) {
     // front legs: white, little round paws
-    tube(body, 0.047, 0.032, 0.27, sx * 0.075, 0.135, 0.2, (x, y) => mix(white, tan, sstep(0.22, 0.27, y) * 0.8), 0, 0, 9);
-    ell(body, sx * 0.075, 0.024, 0.218, 0.04, 0.028, 0.052, () => white, 0, 0, 10, 7);
+    tube(body, 0.036, 0.026, 0.33, sx * 0.062, 0.165, 0.2, (x, y) => mix(white, tan, sstep(0.27, 0.32, y) * 0.8), 0, 0, 9);
+    ell(body, sx * 0.062, 0.022, 0.216, 0.034, 0.024, 0.048, () => white, 0, 0, 10, 7);
     // hind legs: tan thigh, white hock and paw
-    ell(body, sx * 0.1, 0.25, -0.2, 0.07, 0.12, 0.105, (x, y) => mix(white, tan, sstep(0.16, 0.24, y)), 0.15, 0, 10, 8);
-    tube(body, 0.036, 0.028, 0.2, sx * 0.095, 0.1, -0.235, () => white, -0.18, 0, 8);
-    ell(body, sx * 0.095, 0.024, -0.22, 0.038, 0.026, 0.052, () => white, 0, 0, 10, 7);
+    ell(body, sx * 0.08, 0.29, -0.2, 0.05, 0.11, 0.095, (x, y) => mix(white, tan, sstep(0.2, 0.3, y)), 0.15, 0, 10, 8);
+    tube(body, 0.03, 0.022, 0.27, sx * 0.08, 0.135, -0.235, () => white, -0.18, 0, 8);
+    ell(body, sx * 0.08, 0.022, -0.215, 0.032, 0.024, 0.048, () => white, 0, 0, 10, 7);
   }
   // head (origin at the neck top; +Z forward): domed cranium, square muzzle, nose, eyes, long floppy ears
-  ell(head, 0, 0.035, 0.045, 0.084, 0.08, 0.094, (x, y, z) => mix(tan, white, sstep(0.017, 0.006, Math.abs(x)) * sstep(0.05, 0.085, y) * 0.95), 0, 0, 18, 12);
+  ell(head, 0, 0.035, 0.045, 0.076, 0.076, 0.092, (x, y, z) => mix(tan, white, sstep(0.017, 0.006, Math.abs(x)) * sstep(0.05, 0.085, y) * 0.95), 0, 0, 18, 12);
   ell(head, 0, -0.012, 0.145, 0.05, 0.042, 0.085, (x, y, z) => mix(mix(tan, white, sstep(0.012, -0.012, y)), white, sstep(0.05, 0.1, z - 0.145) * 0.5), 0, 0, 14, 9);
   ell(head, 0, 0.004, 0.228, 0.024, 0.018, 0.017, () => nose, 0, 0, 10, 7);
   for (const s of [-1, 1]) {
     ell(head, s * 0.05, 0.066, 0.12, 0.0155, 0.0155, 0.0155, () => eye, 0, 0, 8, 6);
-    ell(head, s * 0.085, -0.045, 0.03, 0.017, 0.105, 0.065, (x, y) => mix(ear, black, sstep(-0.04, 0.04, y) * 0.35), 0, s * 0.1, 10, 8);
+    ell(head, s * 0.078, -0.045, 0.03, 0.016, 0.105, 0.062, (x, y) => mix(ear, black, sstep(-0.04, 0.04, y) * 0.35), 0, s * 0.1, 10, 8);
   }
   // tail (origin at the root): tapered, raised sabre: tan, black band, white tip
-  tube(tail, 0.016, 0.034, 0.34, 0, 0.17, 0, (x, y) => mix(mix(tan, black, sstep(0.17, 0.2, y)), white, sstep(0.27, 0.285, y)), 0, 0, 8);
+  tube(tail, 0.014, 0.028, 0.34, 0, 0.17, 0, (x, y) => mix(mix(tan, black, sstep(0.17, 0.2, y)), white, sstep(0.27, 0.285, y)), 0, 0, 8);
   ell(tail, 0, 0.338, 0, 0.0165, 0.03, 0.0165, () => white, 0, 0, 8, 6);
   return { body, head, tail };
 }
@@ -664,8 +667,8 @@ export function addMareGirouette(scene, track, terrain) {
   const dog = new THREE.Group(), parts = dogParts(), dogBody = new THREE.Group(); dog.add(dogBody); dogBody.scale.setScalar(1.25);
   const dom = dogOutlineMaterial();
   meshFromB(parts.body, mat, dogBody, true, dom);
-  const headPivot = new THREE.Group(); headPivot.position.set(0, 0.485, 0.33); headPivot.rotation.x = 0.12; dogBody.add(headPivot); meshFromB(parts.head, mat, headPivot, true, dom);
-  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.33, -0.335); tailPivot.rotation.x = -0.4; dogBody.add(tailPivot); meshFromB(parts.tail, mat, tailPivot, true, dom);
+  const headPivot = new THREE.Group(); headPivot.position.set(0, 0.525, 0.33); headPivot.rotation.x = 0.12; dogBody.add(headPivot); meshFromB(parts.head, mat, headPivot, true, dom);
+  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.385, -0.325); tailPivot.rotation.x = -0.4; dogBody.add(tailPivot); meshFromB(parts.tail, mat, tailPivot, true, dom);
   const dl = { x: -3.2, z: 8.2 }, dw = W2(dl.x, dl.z);
   dog.position.set(dw.x, terrain.heightAt(dw.x, dw.z) + 0.02, dw.z);
   dog.rotation.y = rot - 1.6;
@@ -682,7 +685,7 @@ export function addMareGirouette(scene, track, terrain) {
   };
   (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { dog.visible = Math.hypot(dog.position.x - cam.position.x, dog.position.z - cam.position.z) < 300; });
 
-  const info = { x: X, z: Z, rot, base, site, local: W2, groundAt: groundW, dog: { pos: dog.position, update: dogUpdate }, tris: bake.tris };
+  const info = { x: X, z: Z, rot, base, site, local: W2, groundAt: groundW, dog: { pos: dog.position, obj: dog, update: dogUpdate }, tris: bake.tris };
   terrain.home = info;
   console.log('Mare-Girouette:', JSON.stringify({ x: +X.toFixed(2), z: +Z.toFixed(2), rot: +rot.toFixed(3), drop: site.drop.toFixed(2), source: site.source, tris: bake.tris }));
   return info;
