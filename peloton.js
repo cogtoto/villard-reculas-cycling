@@ -55,8 +55,10 @@ const LOOKS = [
   { name: 'Blue', colors: { jersey: 0x2c6bd3, jerseyGrey: 0x1f4f9e, jerseyFold: 0x2860bd, navy: 0xf4f4f2, helmet: 0x1d2b48, hair: 0x8a5a2b, skin: 0xd9a27c, skinShade: 0xc98e6a } },
 ];
 const RIGHT = new THREE.Vector3();
-const LAT_AHEAD = 0.15, LAT_BEHIND = 0.6, LAT_PASS = 0.95, LAT_MAX = 1.35; // + = right side of the road
+// bots behind the player ride in echelon (~0.9 m aside) so they stay out of the chase camera's view of him
+const LAT_AHEAD = 0.15, LAT_BEHIND = 1.25, LAT_PASS = 0.95, LAT_MAX = 1.35; // + = right side of the road
 const W_RATE = 70;      // W/s: bots change power smoothly
+const CAM_CORRIDOR_BACK = 9, CORRIDOR_SIN = 0.2; // a bot up to 9 m behind, within ~11 deg of the line camera -> player, hides the player
 const START_HOLD = 10, RELAY_HOLD = 14; // s during which the player cannot retake a place a bot is taking
 const PASS_LEAD = 1.5; // the player is ahead of a bot by this much (m) before he takes the place on the line
 const KP = 16, KV = 55; // elastic: W per metre off the slot, W per m/s off the slot speed
@@ -65,6 +67,8 @@ function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x 
 
 export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }) {
   const bots = [];
+  let launch = 0; // 1 right after the start, fades to 0 over ~12 s: bots roll off at the player's speed
+  let wasLive = false;
   let track = null, loop = true, laps = 0, lastPlayerD = 0, holdT = 0, relayT = 0, relayDur = 90, playerFrontT = 0, relaySeed = 1;
   // line order, front to back: bot indices and 'P' (the player)
   let order = [];
@@ -82,8 +86,13 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
   const relayLen = () => 60 + 60 * hash(relaySeed++); // 1–2 min on the front
 
   function place(u0) {
-    order = bots.map((b) => b.i).concat(['P']);
-    bots.forEach((b, k) => { b.u = u0; b.v = 0; b.w = 0; b.lat = k === 0 ? -1.0 : 1.0; b.red = 0; }); // alongside the player at the start
+    // start in the default line: first bot leads, the player second, the other bot third (already in their slots, echelon behind)
+    order = bots.length === 2 ? [bots[0].i, 'P', bots[1].i] : bots.map((b) => b.i).concat(['P']);
+    bots.forEach((b, k) => {
+      const pi = order.indexOf('P'), j = order.indexOf(b.i);
+      b.u = u0 + (pi - j) * SPACING; b.v = 0; b.w = 0; b.red = 0;
+      b.lat = j < pi ? LAT_AHEAD : LAT_BEHIND * (j % 2 ? 1 : -1);
+    });
     relayT = 0; relayDur = relayLen(); playerFrontT = 0;
     holdT = START_HOLD; // the bots roll off first; the player can take the front after a few seconds
     for (const b of bots) b.w = 0.7 * getFtp() * 0.9;
@@ -129,6 +138,9 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
     const pu = playerD + laps * L();
     if (Math.abs(pu - player.u) > 60 || bots.some((b) => Math.abs(b.u - pu) > 150)) { player.u = pu; place(pu); }
     player.u = pu; player.v = playerV;
+    if (live && !wasLive) launch = 1;
+    wasLive = live;
+    if (live) launch = Math.max(0, launch - dt / 12);
     if (!bots.length) { player.red = player.saving = player.gradeEq = 0; return; }
 
     // --- line order: the player can go to the front any time, bots slot in behind ---
@@ -181,6 +193,8 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       b.w += Math.max(-W_RATE * dt, Math.min(W_RATE * dt, target - b.w));
       if (!live) b.w = 0;
       b.v = live ? stepSpeed(b.v, b.w, s.gradePct, dt, s.pos.y, bike) : 0;
+      if (live && launch > 0) b.v += (playerV - b.v) * launch * Math.min(1, dt * 2); // start together, then the slot control takes over
+      if (live && b.v < playerV) { const eb = player.u + slotOf(b.i) - b.u; if (eb > 1) b.v += Math.min(playerV - b.v, Math.min(0.8, 0.2 * eb) * dt); } // dropped behind its slot (e.g. descent): close up gradually
       // too far ahead of its slot on a descent: brake like a real rider
       if (live) { const e = player.u + slotOf(b.i) - b.u; if (e < -2 && b.v > playerV + 0.4) b.v = Math.max(playerV + 0.4, b.v - 2.5 * dt); }
       if (!loop) b.u = Math.min(b.u + b.v * dt, L()); else b.u += b.v * dt;
@@ -216,6 +230,15 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       g.rotation.y = Math.atan2(s.dir.x, s.dir.z);
       const dc2 = camera ? camera.position.distanceToSquared(g.position) : 0;
       g.visible = !camera || (dc2 < 300 * 300 && dc2 > 2.6 * 2.6); // far away or right on top of the chase camera: hidden
+      // a bot between the camera and the player that would cover him (near the camera-to-player line) is hidden until it is aside
+      if (g.visible && camera && b.u < player.u - 0.3 && player.u - b.u < CAM_CORRIDOR_BACK) {
+        const dx = camera.position.x - g.position.x, dz = camera.position.z - g.position.z;
+        const f = sampleTrack(track, ((player.u % L()) + L()) % L());
+        const px = f.pos.x - g.position.x, pz = f.pos.z - g.position.z; // from the bot to the player
+        const behindCam = dx * px + dz * pz < 0; // the camera is on the far side of the bot from the player: bot is between them
+        const side = Math.abs(px * RIGHT.z - pz * RIGHT.x) / (Math.hypot(px, pz) || 1); // sine of the angle off the line to the player
+        if (behindCam && side < CORRIDOR_SIN) g.visible = false;
+      }
       if (g.visible) b.model.update(dt, b.cad, b.v);
     }
   }
