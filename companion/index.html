@@ -9,13 +9,21 @@
 <body>
   <h1>Velo Companion</h1>
   <section class="card" id="pc-card">
-    <h2>PC</h2>
+    <h2>Game link</h2>
     <div id="pc-form">
-      <div class="row">
+      <div class="row link-mode">
+        <label><input type="radio" name="link" value="relay" /> Cloud relay</label>
+        <label><input type="radio" name="link" value="local" /> Local PC</label>
+      </div>
+      <div id="relay-fields">
+        <div class="row"><input id="relay-url" placeholder="Relay URL (https://…)" inputmode="url" autocapitalize="off" autocorrect="off" /></div>
+        <div class="row"><input id="pair-code" placeholder="Pairing code (XXXX-XXXX)" autocapitalize="characters" autocorrect="off" maxlength="9" /></div>
+      </div>
+      <div id="local-fields" class="row">
         <input id="ip" placeholder="PC IP (e.g. 192.168.1.20)" inputmode="decimal" />
         <input id="port" placeholder="Port" inputmode="numeric" value="8787" />
       </div>
-      <button id="pc-btn">Connect PC</button>
+      <button id="pc-btn">Connect</button>
       <div class="status">PC: <span id="pc-status" class="off">disconnected</span></div>
     </div>
     <div id="pc-connected" class="connected-bar" hidden>

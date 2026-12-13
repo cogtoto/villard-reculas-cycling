@@ -152,6 +152,7 @@ export function makeBuilding(kind, L, W, h, style, look = {}) {
 // as a traditional façade). The Mare-Girouette footprint itself is skipped —
 // the dedicated house model sits on it.
 const MARE_IGN = [0.510986, 49.035298];
+const BROGLIE_MAIRIE = [0.5287308, 49.0090304];
 const BEURON_LOOK = [
   { lon: 0.510117, lat: 49.035051, style: 'pavilion', roof: 'slate' },           // 67 Rue du Beuron (corner house)
   { lon: 0.509780, lat: 49.034784, style: 'pavilion', roof: 'slate' },           // garden house south of 67
@@ -220,6 +221,7 @@ export function placeIGNBuildings(world, ign, terrain, opts = {}) {
     h = kind === 'A' ? clamp(h, 2.2, 4) : kind === 'H' || kind === 'M' ? clamp(h, 2.7, dB < 380 ? 10 : 7.5) : clamp(h, 3, 10);
     if (style === 'thatch') h = Math.min(h, 3.4);
     const { mass, det } = makeBuilding(kind, L, W, h, style, look || {});
+    if (nearLL(BROGLIE_MAIRIE, [lon, lat])) { stats.mairieReplaced = true; continue; } // custom Broglie town-hall model (broglie-mairie.js), same random sequence
     // lowest ground under the footprint; the plinth goes down to it
     let y = Infinity, yMax = -Infinity;
     for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) { const gy = terrain.heightAt(x + ex[0] * u * L / 2 + ez[0] * v * W / 2, z + ex[1] * u * L / 2 + ez[1] * v * W / 2); y = Math.min(y, gy); yMax = Math.max(yMax, gy); }

@@ -25,3 +25,7 @@ Thumbs.db
 
 # Android (handled by android/.gitignore)
 # Built application files are already ignored in android/.gitignore
+
+# Cloudflare relay (local dev state)
+.wrangler/
+.dev.vars

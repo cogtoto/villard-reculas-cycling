@@ -1,3 +1,5 @@
+import { warpSeafront, addSeaviewVegetation, addSeaviewPromenade, seaGaze } from './coast-seaview.js';
+import { addPornichetHouse, extendTrackToPornichetHouse } from './pornichet-house.js';
 import * as THREE from 'three';
 import { parseGpx, buildTrack, sampleTrack } from './gpx.js';
 import { stepSpeed } from './physics.js';
@@ -11,6 +13,7 @@ import { addChalets } from './chalets.js';
 import { addFinishChalet } from './finish-chalet.js';
 import { createRider } from './rider.js';
 import { createSensors } from './sensors.js';
+import { mountPairingUi } from './relay-link.js';
 import { addRoadside } from './roadside.js';
 import { addChalkMarks } from './chalk-marks.js';
 import { buildAlpineTerrain, alpineAtmosphere, installHeightFog, addForest, ZONE_COLORS } from './alpine.js';
@@ -44,7 +47,7 @@ installHeightFog(); // avant toute compilation de shader
 const ROUTES = {
   villard: {
     name: 'Villard-Reculas (Oisans)',
-    description: 'Climb from the Allemond dam to 7 rue Nouvelle',
+    description: 'Climb from the Allemond dam to Villard-Reculas',
     gpx: '/villard-reculas.gpx',
     loop: false,
     dem: { meta: '/dem-villard.json', bin: '/dem-villard.bin' },
@@ -110,7 +113,7 @@ const ROUTES = {
     cullSigns: true,
     dem: { meta: '/coast-croisic.json', bin: '/coast-croisic-dem.bin' },
     preload: (meta) => preloadCoast(meta),
-    setupTerrain: (scene, track, dem, extra) => buildCoastTerrain(scene, track, dem, extra),
+    setupTerrain: (scene, track, dem, extra) => { warpSeafront(dem, extra); return buildCoastTerrain(scene, track, dem, extra); },
     setupAtmosphere: (scene, renderer, sun, sunDir) => coastAtmosphere(scene, renderer, sun, sunDir),
     cameraFar: 6500,
     roadStyle: 'coast',
@@ -118,6 +121,7 @@ const ROUTES = {
     setupDecor: async (scene, track, terrain, progress) => {
       console.log('Verges recoloured:', recolorVerges(scene));
       if (progress) await progress('Towns and harbours…', 0.55);
+      if (selectedRoute === 'croisic') { window._terrain = terrain; addPornichetHouse(scene, track, terrain); }
       const town = addCoastTown(scene, track, terrain); const { debug: townDbg, ...townLog } = town;
       if (localStorage.getItem('vv.debug') === '1') window._town = townDbg;
       (window._coastUpdaters = window._coastUpdaters || []).push(town.update);
@@ -130,6 +134,8 @@ const ROUTES = {
       if (progress) await progress('Trees…', 0.88);
       const veg = addCoastVegetation(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(veg.update);
       console.log('Trees:', JSON.stringify({ pines: veg.pines, shrubs: veg.shrubs }), 'instances');
+      addSeaviewPromenade(scene, track, terrain);
+      const seaview = addSeaviewVegetation(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(seaview.update);
     },
     zoneColors: COAST_ZONE_COLORS
   }
@@ -321,6 +327,8 @@ const riderModel = createRider();
 const rider = riderModel.group;
 scene.add(rider);
 
+// Chase camera offset behind / above the rider (v0.5.52: closer than the old 9 m / 4 m, rider reads bigger)
+const CHASE_BACK = 5.9, CHASE_UP = 2.8;
 const chaseLook = new THREE.Vector3();
 const rideCameras = createRideCameras({
   camera, scene, sampleTrack,
@@ -442,8 +450,10 @@ const sensors = createSensors((msg) => {
     }
 }, { 
     onLog: (m) => console.log('[ble]', m),
-    onShift: (delta) => shift(delta) // Companion app gear shift relay
+    onShift: (delta) => shift(delta), // Companion app gear shift relay
+    onLink: (s) => linkUi && linkUi.update(s), // local server / cloud relay status (v0.5.57)
 });
+var linkUi = Capacitor.isNativePlatform() ? null : mountPairingUi(sensors);
 shift(0);
 for (const [id, d] of [['shift-up', 1], ['shift-down', -1]]) { // gros boutons tactiles (paysage Android)
   const b = document.getElementById(id);
@@ -874,7 +884,7 @@ function tick(forcedDt) {
       if (ROUTES[selectedRoute].loop === false) {
         if (!arrivedFinish) {
           arrivedFinish = true;
-          showCoachingMessage('Finish — 7 rue Nouvelle', false);
+          showCoachingMessage('Finish — Villard-Reculas', false);
         }
         distanceM = track.length;
       } else {
@@ -905,7 +915,7 @@ function tick(forcedDt) {
     if (hud.dist) hud.dist.textContent = `${(distanceM / 1000).toFixed(2)} / ${(track.length / 1000).toFixed(1)}`;
     // Caméra chase lissée
     const ahead = sampleTrack(track, distanceM + 15).pos;
-    tmp.set(pos.x - dir.x * 9, pos.y + 4, pos.z - dir.z * 9);
+    tmp.set(pos.x - dir.x * CHASE_BACK, pos.y + CHASE_UP, pos.z - dir.z * CHASE_BACK);
     camPos.lerp(tmp, 1 - Math.exp(-dt * 4));
     if (groundAt) {
       // caméra jamais dans la pente, et ligne de vue caméra→cycliste dégagée (relief entre les deux)
@@ -927,6 +937,9 @@ function tick(forcedDt) {
         distanceM, gradePct, speed: physV,
         chaseP: camPos, chaseL: chaseLook,
       });
+    }
+    if (selectedRoute === 'croisic' && window._terrain && !homeIntro && !homeArrival && camera.position.distanceToSquared(camPos) < 1e-4) {
+      const yaw = seaGaze(camera, window._terrain); if (yaw) camera.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), yaw);
     }
     if (window._cameraOverride) {
       const o = window._cameraOverride;
@@ -1024,7 +1037,7 @@ function teleportTo(wx, wz) {
   for (const [d, dist] of cands) if (d <= best + 25 && Math.abs(dist - distanceM) < gap) { gap = Math.abs(dist - distanceM); target = dist; }
   distanceM = target;
   const sm = sampleTrack(track, distanceM); // caméra replacée immédiatement (pas de long travelling)
-  camPos.set(sm.pos.x - sm.dir.x * 9, sm.pos.y + 4, sm.pos.z - sm.dir.z * 9);
+  camPos.set(sm.pos.x - sm.dir.x * CHASE_BACK, sm.pos.y + CHASE_UP, sm.pos.z - sm.dir.z * CHASE_BACK);
   console.log(`Téléportation : ${(distanceM / 1000).toFixed(2)} km (à ${best.toFixed(0)} m du clic)`);
 }
 
@@ -1116,6 +1129,7 @@ function loadRoute() {
       await progress('Building the track…', 0.2);
       track = _pt('parse+buildTrack', () => buildTrack(parseGpx(txt), route.maxPts || 1200, route.trackOpts || {}));
       if (selectedRoute === 'normandy') track = extendTrackAlongCheminDuLys(track);
+      if (selectedRoute === 'croisic') track = extendTrackToPornichetHouse(track);
       console.log(`GPX ${selectedRoute}: ${track.rawCount} raw pts → ${track.pts.length} pts, ${(track.length / 1000).toFixed(2)} km`);
       
       // Setup lighting based on quality and route type
@@ -1193,7 +1207,7 @@ function loadRoute() {
         .catch(err => console.error('Village signs not loaded:', err));
       
       const s = sampleTrack(track, 0);
-      camPos.set(s.pos.x - s.dir.x * 9, s.pos.y + 4, s.pos.z - s.dir.z * 9);
+      camPos.set(s.pos.x - s.dir.x * CHASE_BACK, s.pos.y + CHASE_UP, s.pos.z - s.dir.z * CHASE_BACK);
       rideCameras.reset();
       window._routeReady = true;
       planRidePhotos();

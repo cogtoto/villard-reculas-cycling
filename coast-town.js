@@ -1,3 +1,4 @@
+import { inSeafrontStrip } from './coast-seaview.js';
 // Villes de la Côte d'Amour, d'après photos (refs/ : port du Croisic, maisons de quai, criée, villas de La Baule / Pornichet)
 // et données IGN BD TOPO (emprise + hauteur des bâtiments, nature Église/Industriel, quais / murs de soutènement,
 // clochers) + phare du Tréhic (coordonnées Wikipédia).
@@ -249,6 +250,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   for (const [lat, lon, w, l, ang, h, d, u1, nat] of T.assets.buildings) {
     if (d > maxDist) continue;
     const [x, z] = T.toXZ(lat, lon);
+    if (T.noBuild?.(x, z)) continue; // Pornichet house plot, Bonne Source seafront
     const ca = Math.cos(ang), sa = Math.sin(ang); let clash = T.distTo(x, z) < 4;
     for (const [u, v] of [[0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) {
       if (clash) break; clash = T.distTo(x + (u * w * ca - v * l * sa), z - (u * w * sa + v * l * ca)) < 3.6;
@@ -442,7 +444,8 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const top = T.heightAt(x - vx * 4, z - vz * 4), bot = T.heightAt(x + vx * 5, z + vz * 5);
     if (top - bot < 0.5 || T.distTo(x, z) < 3) continue;
     swCell.add(ck);
-    sw.push({ x: x + vx * 1.5, z: z + vz * 1.5, ang: Math.atan2(vx, vz), L: 8, y0: bot - 0.6, top: top + 0.35, th: 1.0 });
+    const tidy = inSeafrontStrip(T, x, z); // Bonne Source: seawall replaced by the tidy promenade + low wall (coast-seaview)
+    if (!tidy) sw.push({ x: x + vx * 1.5, z: z + vz * 1.5, ang: Math.atan2(vx, vz), L: 8, y0: bot - 0.6, top: top + 0.35, th: 1.0 });
     // cabines de plage : rangées au pied de la digue, tous les ~180 m
     const hk = `${Math.floor(x / 180)},${Math.floor(z / 180)}`;
     if (!hutCell.has(hk) && hash(x * 0.01, z * 0.01) < 0.55) {
@@ -514,7 +517,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   const pines = [];
   { const [mx, mz] = T.toXZ(47.2909, -2.5073), top = T.heightAt(mx, mz);
     for (let k = 0; k < 140; k++) { const a = hash(k, 3.1) * 6.283, rr = 4 + Math.sqrt(hash(k, 7.7)) * 48, x = mx + Math.cos(a) * rr, z = mz + Math.sin(a) * rr;
-      if (T.distTo(x, z) < 6 || T._onBuilding?.(x, z) || T.classAt(x, z) === 1 || list.some((b) => Math.hypot(b.x - x, b.z - z) < Math.max(b.w, b.l) * 0.6 + 2)) continue;
+      if (T.distTo(x, z) < 6 || T._onBuilding?.(x, z) || T.noBuild?.(x, z) || T.classAt(x, z) === 1 || list.some((b) => Math.hypot(b.x - x, b.z - z) < Math.max(b.w, b.l) * 0.6 + 2)) continue;
       pines.push({ x, z, y: T.heightAt(x, z) - 0.2, h: 7 + hash(k, 1.3) * 5, ang: hash(k, 9) * 6.28 }); }
     res.monteEsprit = { pines: pines.length, top: +top.toFixed(1) };
     res.calls += chunked(scene, body, plain, [{ x: mx, z: mz, y: top }], (im, i, p) => { im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q.identity(), V(1.2, 1.1, 0.8))); im.setColorAt(i, new THREE.Color(0x9d968a)); }, { far: false });
@@ -534,7 +537,8 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   T.houses = list;
   const occ = new Set(), G = 6;
   for (const b of list) { const r = Math.ceil(Math.max(b.w, b.l) / 2 / G) + 1; const cx = Math.floor(b.x / G), cz = Math.floor(b.z / G); for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) occ.add(`${cx + i},${cz + j}`); }
-  T._onBuilding = (x, z) => occ.has(`${Math.floor(x / G)},${Math.floor(z / G)}`);
+  const prevOn = T._onBuilding; // e.g. the Pornichet garden plot
+  T._onBuilding = (x, z) => occ.has(`${Math.floor(x / G)},${Math.floor(z / G)}`) || !!prevOn?.(x, z);
   console.log('PHASE town-total', (performance.now() - tTown).toFixed(0) + 'ms');
   return res;
 }

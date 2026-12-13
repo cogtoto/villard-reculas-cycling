@@ -35,3 +35,9 @@ button.secondary:not(.small) { margin-top: 8px; }
 .connected-actions { display: flex; gap: 6px; flex-shrink: 0; }
 button.small { width: auto; padding: 6px 10px; font-size: 13px; }
 .card.is-connected > h2 { display: none; }
+
+/* v0.6.0: cloud relay / local PC choice */
+.link-mode { gap: 18px; align-items: center; }
+.link-mode label { display: flex; align-items: center; gap: 6px; font-size: 16px; }
+.link-mode input { flex: none; width: 20px; height: 20px; }
+#relay-fields[hidden], #local-fields[hidden] { display: none !important; }

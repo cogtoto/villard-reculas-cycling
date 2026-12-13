@@ -7,10 +7,10 @@
 Choose between two real GPS routes:
 
 ### 1. Villard-Reculas (Oisans, Alps)
-- **Type**: Mountain climb, Barrage du Verney (Allemond) to 7 rue Nouvelle
+- **Type**: Mountain climb, Barrage du Verney (Allemond) to Villard-Reculas
 - **Distance**: 10.9 km
 - **Elevation**: 777–1495 m (721 m of climbing)
-- **Scenery**: Alpine chalets, fir forests, snow-capped peaks, finish chalet at 7 rue Nouvelle
+- **Scenery**: Alpine chalets, fir forests, snow-capped peaks, finish chalet in the village
 
 ### 2. Normandy Countryside – Grand-Camp (Eure)
 - **Type**: Rolling countryside

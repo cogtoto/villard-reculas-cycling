@@ -1,6 +1,6 @@
 {
  "source": "IGN BD TOPO V3 via G\u00e9oplateforme WFS (data.geopf.fr), layer BDTOPO_V3:batiment \u2014 fetched 2026-12-05",
- "note": "Villard-Reculas village footprints. Churches/chapel, the hero chalet at 7 rue Nouvelle, and tiny sheds are omitted. Length is the long axis; angDeg is CCW from east.",
+ "note": "Villard-Reculas village footprints. Churches/chapel, the hero finish chalet, and tiny sheds are omitted. Length is the long axis; angDeg is CCW from east.",
  "buildings": [
   {
    "lon": 6.0326037,

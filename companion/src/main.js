@@ -8,53 +8,82 @@ const $ = (id) => document.getElementById(id);
 const log = (m) => { console.log(m); const l = $('log'); l.textContent = (new Date().toLocaleTimeString() + ' ' + m + '\n' + l.textContent).slice(0, 3000); };
 const setStatus = (id, text, cls) => { const e = $(id); e.textContent = text; e.className = cls; };
 
-// Load saved PC IP and port (persists across app restarts in WebView localStorage)
-// Note: localStorage clears on uninstall, but survives app updates with same signing key
+// Saved link settings (WebView localStorage: survives app updates with the same signing key, cleared on uninstall).
+// Two ways to reach the game: the cloud relay (pairing code shown by the game, v0.6.0) or the local PC server (IP:8787).
+const DEFAULT_RELAY = String(import.meta.env.VITE_RELAY_URL || '').replace(/\/+$/, ''); // pre-filled at build time
+const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const normCode = (s) => String(s || '').toUpperCase().replace(/[\s-]/g, '');
+const validCode = (c) => c.length === 8 && [...c].every((ch) => CODE_ALPHABET.includes(ch));
+const fmtCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 $('ip').value = localStorage.getItem('pcIp') || '';
 $('port').value = localStorage.getItem('pcPort') || '8787';
+$('relay-url').value = localStorage.getItem('vv.relayUrl') || DEFAULT_RELAY;
+$('pair-code').value = localStorage.getItem('vv.pairCode') ? fmtCode(localStorage.getItem('vv.pairCode')) : '';
+let linkMode = localStorage.getItem('vv.link') || (localStorage.getItem('pcIp') && !DEFAULT_RELAY ? 'local' : 'relay');
+function showLinkMode() {
+  for (const r of document.querySelectorAll('input[name="link"]')) r.checked = r.value === linkMode;
+  $('relay-fields').hidden = linkMode !== 'relay';
+  $('local-fields').hidden = linkMode !== 'local';
+}
+for (const r of document.querySelectorAll('input[name="link"]')) r.onchange = () => { linkMode = r.value; localStorage.setItem('vv.link', linkMode); showLinkMode(); };
+showLinkMode();
 
-// If IP is loaded, show hint to reconnect
-if ($('ip').value) {
-  setStatus('pc-status', 'tap "Connect PC" to reconnect', 'off');
+if ((linkMode === 'local' && $('ip').value) || (linkMode === 'relay' && $('pair-code').value)) {
+  setStatus('pc-status', 'tap "Connect" to reconnect', 'off');
 }
 
-// ---- WebSocket to PC (server/index.js of velo-virtuel) ----
+// ---- WebSocket to the game: local server/index.js or the cloud relay (relay/) ----
 let ws = null, wantPc = false, retry = null;
 const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
-function connectPc() {
+function linkTarget() {
+  if (linkMode === 'relay') {
+    const base = $('relay-url').value.trim().replace(/\/+$/, '');
+    const code = normCode($('pair-code').value);
+    if (!/^(https?|wss?):\/\/\S+$/.test(base)) return { error: 'enter the relay URL' };
+    if (!validCode(code)) return { error: 'enter the 8-character pairing code shown by the game' };
+    localStorage.setItem('vv.relayUrl', base); localStorage.setItem('vv.pairCode', code);
+    $('pair-code').value = fmtCode(code);
+    return { url: base.replace(/^http/, 'ws') + '/room/' + code + '?role=companion', label: 'relay ' + fmtCode(code) };
+  }
   const ip = $('ip').value.trim(), port = $('port').value.trim() || '8787';
-  if (!ip) { setStatus('pc-status', 'enter the PC IP', 'off'); return; }
+  if (!ip) return { error: 'enter the PC IP' };
   localStorage.setItem('pcIp', ip); localStorage.setItem('pcPort', port);
+  return { url: 'ws://' + ip + ':' + port, label: ip + ':' + port };
+}
+function connectPc() {
+  const t = linkTarget();
+  if (t.error) { setStatus('pc-status', t.error, 'off'); return; }
   wantPc = true; clearTimeout(retry);
   if (ws) { ws.onclose = null; ws.close(); }
-  setStatus('pc-status', `connecting to ${ip}:${port}…`, 'wait');
-  try { ws = new WebSocket(`ws://${ip}:${port}`); } catch (e) { setStatus('pc-status', e.message, 'off'); return; }
+  setStatus('pc-status', 'connecting to ' + t.label + '…', 'wait');
+  try { ws = new WebSocket(t.url); } catch (e) { setStatus('pc-status', e.message, 'off'); return; }
   ws.onopen = () => {
-    const detail = `connected ${ip}:${port}`;
+    const detail = 'connected ' + t.label;
     setStatus('pc-status', detail, 'on');
     send({ type: 'hello', role: 'companion', device: navigator.userAgent.slice(0, 60) });
-    $('pc-btn').textContent = 'Reconnect PC';
+    $('pc-btn').textContent = 'Reconnect';
     setPcCompact(true, detail);
   };
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === 'error') { wantPc = false; log('Relay: ' + (m.message || m.error)); setPcCompact(false); setStatus('pc-status', m.message || 'refused by the relay', 'off'); return; }
     if (Number(m.ftp) > 0) { ftp = Number(m.ftp); $('ftp').value = ftp; localStorage.setItem('vv.ftp', String(ftp)); }
-    if (m.type === 'sim' || m.type === 'welcome') { 
-      $('grade').textContent = (Number(m.gradePct) || 0).toFixed(1); 
-      trainer.setSimulation(Number(m.gradePct) || 0); 
+    if (m.type === 'sim' || m.type === 'welcome') {
+      $('grade').textContent = (Number(m.gradePct) || 0).toFixed(1);
+      trainer.setSimulation(Number(m.gradePct) || 0);
     }
     if (m.type === 'erg') {
       const targetWatts = Number(m.targetWatts) || 0;
-      $('grade').textContent = `ERG ${targetWatts}W`;
+      $('grade').textContent = 'ERG ' + targetWatts + 'W';
       trainer.setTargetPower(targetWatts);
     }
   };
-  ws.onerror = () => log('PC socket error');
-  ws.onclose = () => {
-    setStatus('pc-status', 'disconnected — retrying', 'off');
-    setPcCompact(false);
+  ws.onerror = () => log('Game link socket error');
+  ws.onclose = (ev) => {
     ws = null;
-    if (wantPc) retry = setTimeout(connectPc, 2000);
+    if (ev && (ev.code === 4400 || ev.code === 4404)) wantPc = false; // bad / unknown pairing code: don't hammer the relay
+    setPcCompact(false);
+    if (wantPc) { setStatus('pc-status', 'disconnected — retrying', 'off'); retry = setTimeout(connectPc, 2000); }
   };
 }
 $('pc-btn').onclick = connectPc;
@@ -64,7 +93,7 @@ function setPcCompact(connected, detail) {
   $('pc-form').hidden = !!connected;
   $('pc-connected').hidden = !connected;
   card.classList.toggle('is-connected', !!connected);
-  if (connected && detail) $('pc-connected-line').textContent = `PC: ${detail}`;
+  if (connected && detail) $('pc-connected-line').textContent = `Game: ${detail}`;
 }
 $('pc-change').onclick = () => setPcCompact(false);
 

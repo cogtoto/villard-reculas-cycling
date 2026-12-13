@@ -1,0 +1,14 @@
+{
+  "name": "velo-virtuel-relay",
+  "version": "0.5.57",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8788",
+    "deploy": "wrangler deploy",
+    "test": "node test/pairing.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.40.0"
+  }
+}

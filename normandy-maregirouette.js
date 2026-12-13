@@ -399,15 +399,18 @@ function paint(b, geo, m, colourFn) {
   }
 }
 const lin = (c) => c; // DOGC colours are THREE.Colors, already linear
+let DQ = 1; // dog mesh density (1 = Mare-Girouette close-up; <1 for lighter reuses)
 const ell = (b, cx, cy, cz, rx, ry, rz, fn, rotX = 0, rotZ = 0, seg = 12, rings = 9) => {
+  if (DQ < 1) { seg = Math.max(6, Math.round(seg * DQ)); rings = Math.max(5, Math.round(rings * DQ)); }
   const m = new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, 0, rotZ)), new THREE.Vector3(rx, ry, rz));
   paint(b, new THREE.SphereGeometry(1, seg, rings), m, fn);
 };
 const tube = (b, r0, r1, h, cx, cy, cz, fn, rotX = 0, rotZ = 0, seg = 8) => {
-  const g = new THREE.CylinderGeometry(r0, r1, h, seg, 12); // r0 at the top
+  const g = new THREE.CylinderGeometry(r0, r1, h, DQ < 1 ? Math.max(6, Math.round(seg * DQ)) : seg, DQ < 1 ? 3 : 12); // r0 at the top
   paint(b, g, new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, 0, rotZ)), new THREE.Vector3(1, 1, 1)), fn);
 };
-export function dogParts() {
+export function dogParts(quality = 1) {
+  DQ = quality;
   const body = new B(), head = new B(), tail = new B();
   const { tan, black, white, ear, collar, nose, eye } = DOGC;
   // coat on the torso: white belly/chest, tan flanks and haunch, black saddle over the back, tan neck
@@ -425,7 +428,7 @@ export function dogParts() {
   ell(body, 0, 0.45, 0.275, 0.066, 0.1, 0.1, (x, y, z) => mix(tan, white, sstep(0.41, 0.35, y) * 0.9), 0.6, 0, 12, 9); // neck rising forward
   // collar (torus around the neck)
   const tm = new THREE.Matrix4().compose(new THREE.Vector3(0, 0.485, 0.305), new THREE.Quaternion().setFromEuler(new THREE.Euler(-(Math.PI / 2 - 0.6), 0, 0)), new THREE.Vector3(1, 1, 1));
-  paint(body, new THREE.TorusGeometry(0.074, 0.016, 6, 16), tm, () => collar);
+  paint(body, new THREE.TorusGeometry(0.074, 0.016, DQ < 1 ? 4 : 6, DQ < 1 ? 10 : 16), tm, () => collar);
   for (const sx of [-1, 1]) {
     // front legs: white, little round paws
     tube(body, 0.036, 0.026, 0.33, sx * 0.062, 0.165, 0.2, (x, y) => mix(white, tan, sstep(0.27, 0.32, y) * 0.8), 0, 0, 9);
@@ -446,12 +449,13 @@ export function dogParts() {
   // tail (origin at the root): tapered, raised sabre: tan, black band, white tip
   tube(tail, 0.014, 0.028, 0.34, 0, 0.17, 0, (x, y) => mix(mix(tan, black, sstep(0.17, 0.2, y)), white, sstep(0.27, 0.285, y)), 0, 0, 8);
   ell(tail, 0, 0.338, 0, 0.0165, 0.03, 0.0165, () => white, 0, 0, 8, 6);
+  DQ = 1;
   return { body, head, tail };
 }
 
 // thinner ink outline for small things (the generic outline has a fixed 1.2 cm offset, which swamps a muzzle)
 let _dogOutline = null;
-function dogOutlineMaterial() {
+export function dogOutlineMaterial() {
   if (_dogOutline) return _dogOutline;
   const base = outlineMaterial();
   const uK = { value: 0.0015 };
@@ -468,7 +472,7 @@ gl_Position = projectionMatrix * mvPosition;`);
   m.customProgramCacheKey = () => 'dogOutline';
   return (_dogOutline = m);
 }
-function meshFromB(b, mat, parent, outline = true, outMat = null) {
+export function meshFromB(b, mat, parent, outline = true, outMat = null) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3));
@@ -482,7 +486,7 @@ function meshFromB(b, mat, parent, outline = true, outMat = null) {
 }
 
 // ---------------------------------------------------------------- site + garden
-// Sit the existing house model on the real IGN BD TOPO footprint at 4 Chemin du Lys,
+// Sit the existing house model on the real IGN BD TOPO footprint on Chemin du Lys,
 // rotated so the long façade matches the footprint and the detailed front (+Z) faces
 // the garden, away from Chemin du Lys (the plainer back faces the lane).
 function chooseSite(track, terrain) {
@@ -508,7 +512,7 @@ function chooseSite(track, terrain) {
     const h = terrain.heightAt(x + lx * cs + lz * sn, z - lx * sn + lz * cs);
     hmin = Math.min(hmin, h); hmax = Math.max(hmax, h);
   }
-  return { x, z, rot, score: 0, dc: 0, sd: 0, pathD: 0, drop: hmax - hmin, source: fp.addr, fp };
+  return { x, z, rot, score: 0, dc: 0, sd: 0, pathD: 0, drop: hmax - hmin, source: fp.source, fp };
 }
 
 export function addMareGirouette(scene, track, terrain) {
@@ -707,9 +711,10 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
   const endCam = new THREE.Vector3(s0.pos.x - s0.dir.x * 9, s0.pos.y + 4, s0.pos.z - s0.dir.z * 9);
   if (groundAt) endCam.y = Math.max(endCam.y, groundAt(endCam.x, endCam.z) + 2.5);
   const endLook = new THREE.Vector3(ah.x, ah.y + 1, ah.z);
-  const times = KEYS.map((k) => k[0] * duration / 15).concat([duration]);
+  const KS = home.introKeys || KEYS;
+  const times = KS.map((k) => k[0] * duration / 15).concat([duration]);
   const riderLook = new THREE.Vector3(s0.pos.x + s0.dir.x * 4, s0.pos.y + 1, s0.pos.z + s0.dir.z * 4);
-  const P = KEYS.map((k) => w(k[1])).concat([endCam]), T = KEYS.map((k) => (k[2] ? w(k[2]) : riderLook)).concat([endLook]);
+  const P = KS.map((k) => w(k[1])).concat([endCam]), T = KS.map((k) => (k[2] ? w(k[2]) : riderLook)).concat([endLook]);
   const cr = (arr, i, u) => { // Catmull-Rom through the keys
     const p0 = arr[Math.max(0, i - 1)], p1 = arr[i], p2 = arr[Math.min(arr.length - 1, i + 1)], p3 = arr[Math.min(arr.length - 1, i + 2)];
     const u2 = u * u, u3 = u2 * u, out = new THREE.Vector3();
@@ -719,7 +724,7 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
   // overlay: title + skip hint (English UI)
   const ov = document.createElement('div');
   ov.id = 'home-intro';
-  ov.innerHTML = '<div class="hi-title">La Mare-Girouette</div><div class="hi-sub">Le Beuron · Normandy</div><div class="hi-skip">Click or press any key to skip ▸</div>';
+  ov.innerHTML = '<div class="hi-title">' + (home.title || 'La Mare-Girouette') + '</div><div class="hi-sub">' + (home.sub || 'Le Beuron · Normandy') + '</div><div class="hi-skip">Click or press any key to skip ▸</div>';
   const st = document.createElement('style');
   st.textContent = `#home-intro{position:fixed;inset:0;z-index:50;pointer-events:none;font-family:system-ui,sans-serif;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.45)}
 #home-intro .hi-title{position:absolute;left:6vw;bottom:16vh;font-size:clamp(28px,4.4vw,64px);font-weight:800;letter-spacing:.5px;transition:opacity .8s}
@@ -755,7 +760,7 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
     const gmin = (groundAt ? groundAt(pos.x, pos.z) : home.groundAt(0, 0)) + 0.45;
     if (pos.y < gmin) pos.y = gmin;
     camera.position.copy(pos); camera.lookAt(look);
-    home.dog.update(dt, camera.position);
+    if (home.dog) home.dog.update(dt, camera.position);
     const title = ov.querySelector('.hi-title'), sub = ov.querySelector('.hi-sub');
     const vis = t > 0.6 && t < duration - 3.5 ? 1 : 0; title.style.opacity = sub.style.opacity = vis;
     if (t > duration - 1.6) ov.classList.remove('bars');
@@ -770,7 +775,7 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
 // garden gate. Arrival shot: from the chase camera, swing round to the façade, then hand over
 // to the ride summary.
 export function homeFinishDistance(home, track, sampleTrack) {
-  const gate = home.local(0, -9); // back of the house, towards Chemin du Lys
+  const gate = home.gateLocal ? home.local(...home.gateLocal) : home.local(0, -9); // back of the house, towards Chemin du Lys
   let best = { d: track.length, e: Infinity };
   for (let d = Math.max(0, track.length - 700); d <= track.length; d += 2) {
     const p = sampleTrack(track, d).pos, e = Math.hypot(p.x - gate.x, p.z - gate.z);
@@ -785,13 +790,14 @@ const ARRIVAL_KEYS = [
 ];
 export function createArrival({ home, camera, groundAt, duration = 7, onDone, keep = null }) {
   const w = (k) => { const p = home.local(k[0], k[2]); return new THREE.Vector3(p.x, home.groundAt(k[0], k[2]) + k[1], p.z); };
-  const P = [camera.position.clone()].concat(ARRIVAL_KEYS.map((k) => w(k[1])));
+  const AK = home.arrivalKeys || ARRIVAL_KEYS;
+  const P = [camera.position.clone()].concat(AK.map((k) => w(k[1])));
   const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
-  const T = [camera.position.clone().addScaledVector(fwd, 20)].concat(ARRIVAL_KEYS.map((k) => w(k[2])));
-  const times = [0].concat(ARRIVAL_KEYS.map((k) => k[0] * duration / 7));
+  const T = [camera.position.clone().addScaledVector(fwd, 20)].concat(AK.map((k) => w(k[2])));
+  const times = [0].concat(AK.map((k) => k[0] * duration / 7));
   const ov = document.createElement('div');
   ov.id = 'home-arrival';
-  ov.innerHTML = '<div class="ha-title">Welcome home</div><div class="ha-sub">La Mare-Girouette · Le Beuron</div><div class="ha-skip">Click or press any key for your ride summary ▸</div>';
+  ov.innerHTML = '<div class="ha-title">Welcome home</div><div class="ha-sub">' + (home.arrivalSub || 'La Mare-Girouette · Le Beuron') + '</div><div class="ha-skip">Click or press any key for your ride summary ▸</div>';
   const st = document.createElement('style');
   st.textContent = `#home-arrival{position:fixed;inset:0;z-index:50;pointer-events:none;font-family:system-ui,sans-serif;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.45)}
 #home-arrival .ha-title{position:absolute;left:6vw;bottom:16vh;font-size:clamp(28px,4.4vw,64px);font-weight:800;opacity:0;transition:opacity .8s}
@@ -824,7 +830,7 @@ export function createArrival({ home, camera, groundAt, duration = 7, onDone, ke
     const gmin = (groundAt ? groundAt(pos.x, pos.z) : home.groundAt(0, 0)) + 0.8;
     if (pos.y < gmin) pos.y = gmin;
     camera.position.copy(pos); camera.lookAt(look);
-    home.dog.update(dt, camera.position);
+    if (home.dog) home.dog.update(dt, camera.position);
     const vis = t > 1.2 ? 1 : 0; ov.querySelector('.ha-title').style.opacity = ov.querySelector('.ha-sub').style.opacity = vis;
     if (arr.t >= duration && !arr.paused) finish();
     return true;

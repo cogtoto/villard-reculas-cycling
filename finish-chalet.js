@@ -1,4 +1,4 @@
-// Hero Savoyard chalet at the finish: 7 rue Nouvelle, Villard-Reculas.
+// Hero Savoyard chalet at the finish, Villard-Reculas.
 // Low-poly, merged geometries, few draw calls — light enough for an i3-5020U.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -254,7 +254,7 @@ export function addFinishChalet(scene, track, terrain) {
   const fx = dirX / dirLen, fz = dirZ / dirLen;
 
   const house = toLocal(BAN.lat, BAN.lon, track.origin);
-  // Side of the road toward 7 rue Nouvelle
+  // Side of the road toward the finish chalet
   let sx = house.x - end.x, sz = house.z - end.z;
   const slen = Math.hypot(sx, sz) || 1;
   sx /= slen; sz /= slen;
@@ -311,7 +311,7 @@ export function addFinishChalet(scene, track, terrain) {
   scene.add(signPost);
   const signBoard = new THREE.Mesh(
     new THREE.PlaneGeometry(2.4, 1.2),
-    new THREE.MeshStandardMaterial({ map: makeSignTexture('Chalet', '7 rue Nouvelle'), roughness: 0.8 })
+    new THREE.MeshStandardMaterial({ map: makeSignTexture('Chalet', 'Villard-Reculas'), roughness: 0.8 })
   );
   signBoard.position.set(signX, signY + 2.15, signZ);
   // Face the road, like the chalet facade, so it is readable on arrival and in close-ups
@@ -351,6 +351,6 @@ export function addFinishChalet(scene, track, terrain) {
   scene.add(banner);
 
   if (terrain.houses) terrain.houses.push({ x: cx, z: cz });
-  console.log(`Finish chalet at 7 rue Nouvelle, 17 m off the road (BAN ${BAN.lat.toFixed(6)}, ${BAN.lon.toFixed(6)})`);
+  console.log(`Finish chalet 17 m off the road (BAN ${BAN.lat.toFixed(6)}, ${BAN.lon.toFixed(6)})`);
   return { x: cx, y: cy, z: cz, rot };
 }

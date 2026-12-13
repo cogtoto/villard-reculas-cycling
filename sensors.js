@@ -2,6 +2,7 @@
 // @capacitor-community/bluetooth-le, Web Bluetooth sur le web)  3) mock local si rien (l'app tourne sans serveur).
 import { Capacitor } from '@capacitor/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
+import { viewerWsUrl } from './relay-link.js';
 
 const CPS = '00001818-0000-1000-8000-00805f9b34fb', CPM = '00002a63-0000-1000-8000-00805f9b34fb';   // Cycling Power
 const FTMS = '00001826-0000-1000-8000-00805f9b34fb', IBD = '00002ad2-0000-1000-8000-00805f9b34fb'; // Fitness Machine / Indoor Bike Data
@@ -9,18 +10,42 @@ const FTMS_CP = '00002ad9-0000-1000-8000-00805f9b34fb'; // Fitness Machine Contr
 const MOCK_AFTER_MS = 3000;
 const dv = (arr) => new DataView(new Uint8Array(arr).buffer);
 
-export function createSensors(onData, { onLog = () => {}, onShift = () => {} } = {}) {
+export function createSensors(onData, { onLog = () => {}, onShift = () => {}, onLink = () => {} } = {}) {
   let viaCompanion = -1e9, lastData = 0, mode = 'init', ws = null, bleOn = false, trainer = null, simBusy = false, pendingGrade = null;
   const push = (d, source) => { lastData = performance.now(); mode = source; onData({ ...d, source }); };
   const native = Capacitor.isNativePlatform();
+  let linkState = { state: 'off', companions: 0, message: '' };
+  const link = (st) => { linkState = { ...linkState, ...st }; onLink(st); };
 
-  // 1) WebSocket vers le serveur Node (seulement si servi par Vite/desktop)
+  // 1) WebSocket : serveur Node local (ws://host:8787) ou relais cloud (wss://<relay>/room/<code>, v0.5.57)
+  let retryT = null, gen = 0;
   function connectWs() {
+    clearTimeout(retryT);
     if (native || bleOn) return;
-    try { ws = new WebSocket(`ws://${location.hostname}:8787`); } catch { return; }
-    ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.type === 'shift') return onShift(m.delta); if (bleOn || (m.type && m.type !== 'telemetry')) return; if (String(m.source || '').startsWith('companion')) viaCompanion = performance.now(); push(m, m.source || 'ws'); };
-    ws.onclose = () => { ws = null; setTimeout(connectWs, 2000); };
+    const url = viewerWsUrl();
+    if (!url) { link({ state: 'off', companions: 0 }); return; } // relay chosen, no pairing code yet
+    const my = ++gen; let stop = false;
+    link({ state: 'connecting', companions: 0, message: '' });
+    try { ws = new WebSocket(url); } catch { link({ state: 'error', message: 'bad URL' }); return; }
+    ws.onopen = () => link({ state: 'online', message: '' });
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === 'shift') return onShift(m.delta);
+      if (m.type === 'status') return link({ companions: Number(m.companions) || 0 });
+      if (m.type === 'error') { stop = true; return link({ state: 'error', message: m.message || m.error }); }
+      if (bleOn || (m.type && m.type !== 'telemetry')) return;
+      if (String(m.source || '').startsWith('companion')) viaCompanion = performance.now();
+      push(m, m.source || 'ws');
+    };
+    ws.onclose = (ev) => {
+      if (my !== gen) return; // replaced by a newer connection
+      ws = null;
+      if (stop || ev.code === 4400 || ev.code === 4404) return; // bad / unknown pairing code: wait for the player
+      link({ state: 'connecting', companions: 0 });
+      retryT = setTimeout(connectWs, 2000);
+    };
   }
+  function reconnect() { gen++; if (ws) { try { ws.close(); } catch { /* ignore */ } ws = null; } connectWs(); }
   connectWs();
 
   // 3) mock local (même profil que le serveur) si aucune donnée depuis 3 s
@@ -78,6 +103,8 @@ export function createSensors(onData, { onLog = () => {}, onShift = () => {} } =
 
   return {
     connectBle,
+    reconnect,
+    linkStatus: () => linkState,
     // FTMS « Set Indoor Bike Simulation » (0x11) : pente en 0,01 %, Crr 0,0001, CdA (cw) 0,01 kg/m
     async setSimulation(gradePct) {
       if (!trainer) { // home trainer piloté par le companion Android → consigne relayée par le serveur

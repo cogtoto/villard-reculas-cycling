@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { toonMat, makeOutline } from './normandy-toon.js';
 import { placeIGNBuildings, addLanes, addIGNLandmarks } from './normandy-ign-build.js';
+import { addBroglieMairie } from './broglie-mairie.js';
 
 let seed = 4242;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -356,6 +357,7 @@ export function addNormandyWorld(scene, track, terrain, villagesData = [], ign =
     // keep the village sign spots clear (both sides, entries and exits)
     for (const v of villagesData) for (const d of [v.entry_km * 1000 || 35, v.exit_km * 1000]) { const p = along(d); for (const sd of [1, -1]) addHouse({ x: p.x + p.nx * sd * 4.5, z: p.z + p.nz * sd * 4.5, r: 2.6, type: 'sign' }); }
     stats.landmarks = addIGNLandmarks({ bake, addHouse }, ign, terrain);
+    stats.broglieMairie = addBroglieMairie(scene, ign, terrain);
     stats.ign = placeIGNBuildings({ bake, road: terrain.roadQ, addHouse }, ign, terrain, { lanes });
     stats.buildings = stats.ign.placed;
     for (const H of houses) {

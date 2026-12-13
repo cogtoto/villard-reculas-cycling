@@ -26,7 +26,7 @@ let passed = 0, failed = 0;
 function run(name, fn) { if (test(name, fn)) passed++; else failed++; }
 
 const START = { lat: 45.1308725, lon: 6.0408887 }; // D526, Barrage du Verney
-const BAN = { lat: 45.092266, lon: 6.034288 };     // 7 Rue Nouvelle (BAN)
+const BAN = { lat: 45.092266, lon: 6.034288 };     // finish chalet (BAN)
 
 const gpx = parseGpx(readFileSync(new URL('../public/villard-reculas.gpx', import.meta.url), 'utf8'));
 assert(gpx.length > 100, 'GPX has points');
@@ -47,9 +47,9 @@ run('Route starts at the top of Barrage du Verney (D 526)', () => {
   assert(d < 5, `start is ${d.toFixed(1)} m from the D526 guidepost`);
 });
 
-run('Route finishes at 7 rue Nouvelle (within 15 m of the BAN address)', () => {
+run('Route finishes at the finish chalet (within 15 m of the BAN point)', () => {
   const d = hav(gpx[gpx.length - 1], BAN);
-  assert(d < 15, `finish is ${d.toFixed(1)} m from 7 rue Nouvelle`);
+  assert(d < 15, `finish is ${d.toFixed(1)} m from the finish chalet`);
 });
 
 run('Distance is about 10.9 km with ~721 m of climbing', () => {

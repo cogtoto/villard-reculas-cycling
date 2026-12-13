@@ -1,4 +1,4 @@
-// Chemin du Lys (BAN: "Chemin du Lys", 27270 Grand-Camp) — the narrow lane
+// Chemin du Lys (BAN: "Chemin du Lys") — the narrow lane
 // that gives access from Maison Mare-Girouette to Rue du Beuron. Vincent
 // called it "Chemin des Lys". Geometry from IGN BD TOPO + the existing GPX
 // arrival, which already rides this lane to the house at the end of the loop.
@@ -6,12 +6,11 @@ import * as THREE from 'three';
 import { toonMat } from './normandy-toon.js';
 import { ROAD_Y_LIFT, ROAD_VERGE_LIFT } from './road-corridor.js';
 
-// IGN BD TOPO footprint of the long house at 4 Chemin du Lys (BAN 0.510763,
+// IGN BD TOPO footprint of the long house on Chemin du Lys (BAN 0.510763,
 // 49.035385 is on the street; the 17.7 × 6.4 m / 4.6 m building sits just
 // south of the lane). Keep the existing house model; only move and rotate it.
 export const MARE_FOOTPRINT = {
   lon: 0.510986, lat: 49.035298, L: 17.7, W: 6.4, angDeg: 52, h: 4.6,
-  addr: '4 Chemin du Lys 27270 Grand-Camp',
   source: 'IGN BD TOPO + BAN + IGN ortho'
 };
 

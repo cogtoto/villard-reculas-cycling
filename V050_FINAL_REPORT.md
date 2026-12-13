@@ -177,14 +177,14 @@
 **Evidence**:
 - **User statement**: "the Normandy route (Grand-Camp, Eure) STARTS in the hamlet 'Le Beuron'"
 - **GPX start**: 49.035267°N, 0.509741°E
-- **Nominatim reverse geocode**: "Grand-Camp, Bernay, Eure, Normandie, 27270, France"
+- **Nominatim reverse geocode**: "Grand-Camp, Bernay, Eure, Normandie, France"
 - **Resolution**: Used exact GPX start position + user ground-truth name "Le Beuron"
 - ✅ **First sign will show**: "Le Beuron"
 
 ### Villard-Reculas Route: Villard-Reculas
 **Evidence**:
 - **GPX start**: 45.092372°N, 6.033969°E
-- **Nominatim reverse geocode**: "Rue Nouvelle, Villard-Reculas, Grenoble, Isère, Auvergne-Rhône-Alpes, 38114, France"
+- **Nominatim reverse geocode**: "Villard-Reculas, Grenoble, Isère, Auvergne-Rhône-Alpes, 38114, France"
 - **Resolution**: Used exact GPX start position + Nominatim-confirmed name "Villard-Reculas"
 - ✅ **First sign will show**: "Villard-Reculas"
 

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gpx creator="velo-virtuel v0.5.30" version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
-    <name>Villard-Reculas — Barrage du Verney to 7 rue Nouvelle</name>
-    <desc>Starts at the top of Barrage du Verney (D 526, Allemond) and finishes at 7 Rue Nouvelle, 38114 Villard-Reculas. Trimmed and reversed from a Strava recording along real roads; elevation from the original track (IGN/Strava).</desc>
+    <name>Villard-Reculas — Barrage du Verney to the village</name>
+    <desc>Starts at the top of Barrage du Verney (D 526, Allemond) and finishes in the village of Villard-Reculas. Trimmed and reversed from a Strava recording along real roads; elevation from the original track (IGN/Strava).</desc>
   </metadata>
   <trk>
-    <name>Barrage du Verney – 7 rue Nouvelle</name>
+    <name>Barrage du Verney – Villard-Reculas</name>
     <trkseg>
       <trkpt lat="45.130873" lon="6.040889"><ele>777.4</ele></trkpt>
       <trkpt lat="45.130811" lon="6.040955"><ele>777.4</ele></trkpt>
