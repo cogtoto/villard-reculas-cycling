@@ -110,16 +110,39 @@ gl_Position = projectionMatrix * mvPosition;`);
   _olMat = m; return m;
 }
 
+// ---------- sharing between riders (the player and the group-ride bots, v0.5.58) ----------
+// Geometries with identical content (bike, wheels, shoes, shorts... only jerseys / helmets differ) are stored once;
+// the toon material is shared too (jerseys are vertex colours), as are the logo texture and material.
+const _geoCache = new Map();
+function shareGeo(g) {
+  if (!g) return g;
+  let h = 2166136261 >>> 0;
+  for (const name of ['position', 'color', 'outlineDir']) {
+    const a = g.attributes[name]; if (!a) continue;
+    const arr = a.array, step = Math.max(1, Math.floor(arr.length / 4096));
+    h = Math.imul(h ^ arr.length, 16777619) >>> 0;
+    for (let i = 0; i < arr.length; i += step) h = Math.imul(h ^ Math.round(arr[i] * 4096), 16777619) >>> 0;
+  }
+  const key = h + ':' + g.attributes.position.count;
+  const hit = _geoCache.get(key);
+  if (hit) { g.dispose(); return hit; }
+  _geoCache.set(key, g);
+  return g;
+}
+let _toon = null, _logoMat = null;
+const toonMaterial = () => _toon || (_toon = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: gradient() }));
+const logoMaterial = () => _logoMat || (_logoMat = new THREE.MeshBasicMaterial({ map: logoTexture(), transparent: true, depthWrite: false, toneMapped: false }));
+
 // ---------- the model ----------
 // opts.colors overrides palette entries (bots of the group ride, v0.5.58: other jerseys / helmets)
 export function createRider(opts = {}) {
   const K = { ...K0, ...(opts.colors || {}) };
   const group = new THREE.Group(); group.name = 'rider';
-  const toon = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: gradient() });
+  const toon = toonMaterial();
   const olm = outlineMat();
   const meshOf = (part, { cast = true, outline = true } = {}) => {
-    const g = part.visGeo(); const m = new THREE.Mesh(g, toon); m.castShadow = cast;
-    if (outline) { const og = part.olGeo(); if (og) { const o = new THREE.Mesh(og, olm); o.userData.isOutline = true; o.castShadow = false; m.add(o); } }
+    const g = shareGeo(part.visGeo()); const m = new THREE.Mesh(g, toon); m.castShadow = cast;
+    if (outline) { const og = shareGeo(part.olGeo()); if (og) { const o = new THREE.Mesh(og, olm); o.userData.isOutline = true; o.castShadow = false; m.add(o); } }
     return m;
   };
 
@@ -166,7 +189,7 @@ export function createRider(opts = {}) {
 
   // logo VAN RYSEL on both sides of the down tube (own canvas texture, one merged draw call)
   {
-    const logoMat = new THREE.MeshBasicMaterial({ map: logoTexture(), transparent: true, depthWrite: false, toneMapped: false });
+    const logoMat = logoMaterial();
     const mid = BB.clone().lerp(HB, 0.5), geos = [];
     const dir = new THREE.Vector3().subVectors(HB, BB).normalize();
     for (const s of [-1, 1]) {
@@ -178,7 +201,7 @@ export function createRider(opts = {}) {
       g.applyMatrix4(new THREE.Matrix4().makeBasis(xAxis, yAxis, n).setPosition(s * 0.0255, mid.y + 0.004, mid.z));
       geos.push(g);
     }
-    const logo = new THREE.Mesh(mergeGeometries(geos, false), logoMat); logo.renderOrder = 2; group.add(logo);
+    const logo = new THREE.Mesh(shareGeo(mergeGeometries(geos, false)), logoMat); logo.renderOrder = 2; group.add(logo);
   }
 
   // ===== wheels (spin) =====
@@ -223,7 +246,7 @@ export function createRider(opts = {}) {
       limb(p, new THREE.Vector3(x, 0, 0), new THREE.Vector3(x, -s * 0.17, 0), 0.016, 0.012, K.matte, false, 6, 1, 1.6);
     }
     // arms rotate with the crank: local +Y = crank angle 0 on the -X (drive) side
-    const arm = new THREE.Mesh(p.visGeo(), toon); arm.castShadow = false; crank.add(arm);
+    const arm = new THREE.Mesh(shareGeo(p.visGeo()), toon); arm.castShadow = false; crank.add(arm);
   }
 
   // ===== upper body (rocks a little with the pedal stroke) =====

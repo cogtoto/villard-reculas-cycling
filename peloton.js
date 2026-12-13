@@ -33,7 +33,7 @@ export function draftReduction(gap, lateral = 0) {
   if (!(gap > -0.3) || gap > 4) return 0;
   const g = Math.max(0.2, gap);
   let r = g <= 1 ? DRAFT_MAX : g <= 3 ? DRAFT_MAX - (g - 1) * 0.12 : 0.12 * (4 - g);
-  r *= Math.max(0, 1 - Math.abs(lateral) / 0.8);
+  r *= Math.max(0, 1 - (lateral * lateral) / 0.9); // on the wheel: full; half a metre off: ~70 %; a metre off: none
   return Math.max(0, r);
 }
 /** Power saving (0..1) at speed v thanks to a CdA reduction, everything else equal. */
@@ -57,13 +57,15 @@ const LOOKS = [
 const RIGHT = new THREE.Vector3();
 const LAT_AHEAD = 0.15, LAT_BEHIND = 0.6, LAT_PASS = 0.95, LAT_MAX = 1.35; // + = right side of the road
 const W_RATE = 70;      // W/s: bots change power smoothly
+const START_HOLD = 10, RELAY_HOLD = 14; // s during which the player cannot retake a place a bot is taking
+const PASS_LEAD = 1.5; // the player is ahead of a bot by this much (m) before he takes the place on the line
 const KP = 16, KV = 55; // elastic: W per metre off the slot, W per m/s off the slot speed
 
 function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
 export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }) {
   const bots = [];
-  let track = null, loop = true, laps = 0, lastPlayerD = 0, relayT = 0, relayDur = 90, playerFrontT = 0, relaySeed = 1;
+  let track = null, loop = true, laps = 0, lastPlayerD = 0, holdT = 0, relayT = 0, relayDur = 90, playerFrontT = 0, relaySeed = 1;
   // line order, front to back: bot indices and 'P' (the player)
   let order = [];
   let pace = settings.pace;
@@ -83,6 +85,8 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
     order = bots.map((b) => b.i).concat(['P']);
     bots.forEach((b, k) => { b.u = u0; b.v = 0; b.w = 0; b.lat = k === 0 ? -1.0 : 1.0; b.red = 0; }); // alongside the player at the start
     relayT = 0; relayDur = relayLen(); playerFrontT = 0;
+    holdT = START_HOLD; // the bots roll off first; the player can take the front after a few seconds
+    for (const b of bots) b.w = 0.7 * getFtp() * 0.9;
   }
 
   function reset(trackIn, playerD, isLoop = true) {
@@ -132,26 +136,27 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       const pi = order.indexOf('P');
       if (pi === 0) break;
       const ahead = bots[order[pi - 1]];
-      if (player.u > ahead.u + 0.5) { order.splice(pi, 1); order.splice(pi - 1, 0, 'P'); } else break;
+      if (holdT <= 0 && player.u > ahead.u + PASS_LEAD) { order.splice(pi, 1); order.splice(pi - 1, 0, 'P'); } else break;
     }
-    // --- relays: the bot on the front swaps with the bot behind it (among the bots ahead of the player);
+    // --- relays: every 1-2 min the bot on the front pulls off and drops to the back of the line;
     //     if the player has been on the front for a relay, the first bot behind comes through ---
     if (live) {
+      holdT -= dt;
       relayT += dt;
       const pi = order.indexOf('P');
       if (pi === 0) playerFrontT += dt; else playerFrontT = 0;
       if (relayT > relayDur) {
         relayT = 0; relayDur = relayLen();
-        if (pi >= 2) { const a = order[0]; order.splice(0, 1); order.splice(pi - 1, 0, a); } // pull off, drop back in front of the player
+        if (order[0] !== 'P') { order.push(order.shift()); } // the bot on the front pulls off and drops to the back of the line
       }
-      if (pi === 0 && playerFrontT > relayDur && order.length > 1) { playerFrontT = 0; relayT = 0; order.splice(0, 1); order.splice(1, 0, 'P'); }
+      if (pi === 0 && playerFrontT > relayDur && order.length > 1) { playerFrontT = 0; relayT = 0; order.splice(0, 1); order.splice(1, 0, 'P'); holdT = RELAY_HOLD; }
     }
 
     // --- player's draft (used by main.js for the physics, the HUD and the trainer) ---
     const pw = wheelAhead(player.u, player.lat, null);
     const here = sampleTrack(track, playerD);
     player.red = pw ? draftReduction(pw.gap, pw.lat) : 0;
-    player.saving = draftSaving(player.red, Math.max(playerV, 0), here.gradePct, here.pos.y);
+    player.saving = draftSaving(player.red, Math.max(playerV, 0), Math.max(0, here.gradePct), here.pos.y); // shown against the effort on the flat / climb (on a descent the effort is tiny anyway)
     player.gradeEq = draftGradeEquivalent(player.red, Math.max(playerV, 0), here.pos.y);
 
     // --- bots ---
@@ -185,7 +190,7 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       let lt = k < pi ? LAT_AHEAD : LAT_BEHIND * (k % 2 ? 1 : -1);
       const others = [{ u: player.u, lat: 0, k: pi }].concat(bots.filter((o) => o !== b).map((o) => ({ u: o.u, lat: o.lat, k: order.indexOf(o.i) })));
       for (const o of others) {
-        if (Math.abs(o.u - b.u) < BIKE_LEN + 0.4 && (o.k < k || o.lat === 0)) { // overlapping a rider: keep clear of their line
+        if (Math.abs(o.u - b.u) < BIKE_LEN + 0.4 && (o.k < k || (o.lat === 0 && o.u > b.u - 0.5))) { // overlapping a rider: keep clear of their line
           if (Math.abs(lt - o.lat) < LAT_PASS) lt = o.lat + (o.lat <= 0 ? LAT_PASS : -LAT_PASS);
         }
       }
@@ -209,7 +214,8 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       const g = b.model.group;
       g.position.set(x, y + 0.42, z);
       g.rotation.y = Math.atan2(s.dir.x, s.dir.z);
-      g.visible = !camera || camera.position.distanceToSquared(g.position) < 300 * 300;
+      const dc2 = camera ? camera.position.distanceToSquared(g.position) : 0;
+      g.visible = !camera || (dc2 < 300 * 300 && dc2 > 2.6 * 2.6); // far away or right on top of the chase camera: hidden
       if (g.visible) b.model.update(dt, b.cad, b.v);
     }
   }

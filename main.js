@@ -1009,7 +1009,7 @@ function tick(forcedDt) {
     }
   }
   
-  renderer.render(scene, camera);
+  if (!window._skipRender) renderer.render(scene, camera); // debug (headless sims): skip drawing
   if (ridePhotos) {
     ridePhotos.afterRender({
       distanceM,
