@@ -53,7 +53,7 @@
       <div>Your FTP: <strong id="ftp">—</strong> W <span id="pctftp" style="opacity:.75"></span></div>
       <div>Cadence: <strong id="cadence">—</strong> rpm</div>
       <div id="hr-field" style="display:none">Heart rate: ♥ <strong id="hr-bpm">—</strong> bpm</div>
-      <div>Speed: <strong id="speed">—</strong> km/h</div>
+      <div>Speed: <strong id="speed">—</strong> km/h <span id="draft-ind" style="display:none;margin-left:6px;padding:0 6px;border-radius:4px;background:#1e8449;color:#fff;font-weight:700">Drafting</span></div>
       <div>Grade: <strong id="grade">—</strong> % (GPX) · Alt: <strong id="alt">—</strong> m</div>
       <div>Distance: <strong id="dist">—</strong> km</div>
       <div>Time: <strong id="ride-time">00:00</strong></div>
@@ -306,6 +306,19 @@
           <input id="cinematic-cameras" type="checkbox" checked style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
           <span>Cinematic cameras <span style="opacity:.75;font-size:13px">— occasional side and aerial views during the ride (press C to toggle)</span></span>
         </label>
+        <div id="group-ride" style="margin-top:14px;padding-top:12px;border-top:1px solid #364a5e">
+          <div style="font-size:15px;margin-bottom:8px">Group ride <span style="opacity:.75;font-size:13px">— riding partners who share the work and give you a draft</span></div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <label style="font-size:15px">Riders
+              <select id="bots-count" style="font-size:15px;padding:5px;border-radius:6px;border:0;background:#263847;color:#fff;margin-left:6px">
+                <option value="0">None (solo)</option><option value="1">1 rider</option><option value="2">2 riders</option>
+              </select></label>
+            <label style="font-size:15px">Pace
+              <select id="bots-pace" style="font-size:15px;padding:5px;border-radius:6px;border:0;background:#263847;color:#fff;margin-left:6px">
+                <option value="easy">Easy (55–65 % FTP)</option><option value="endurance">Endurance (65–75 % FTP)</option><option value="tempo">Tempo (76–87 % FTP)</option>
+              </select></label>
+          </div>
+        </div>
       </div>
       
       <div style="margin-top:16px;text-align:right"><button type="submit" id="ftp-ok" style="padding:10px 18px;font-size:16px;border:0;border-radius:8px;background:#2e86de;color:#fff;font-weight:700">Confirm FTP</button></div>

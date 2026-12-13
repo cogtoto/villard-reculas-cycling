@@ -9,7 +9,7 @@ const UPV = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color();
 
 // ---------- palette (sRGB hex) ----------
-const K = {
+const K0 = {
   jersey: 0xf6f6f4, jerseyGrey: 0xd9dde5, jerseyFold: 0xe4e6ec, navy: 0x1d3a78,
   shorts: 0x191b21, shortsHem: 0x2e3038, skin: 0xe8b28c, skinShade: 0xd99c76, hair: 0x4a2f22,
   helmet: 0xf8f8f6, vent: 0x23272e, lens: 0x16212e, lensGlint: 0x5b7fa3,
@@ -73,7 +73,7 @@ function limb(part, a, b, r0, r1, color, outline = false, seg = 8, sx = 1, sz = 
   return part.add(new THREE.CylinderGeometry(r1, r0, L, seg, 1, !caps), color, _m.clone(), outline);
 }
 // frame tube: elliptical section (sx across, sz along the in-plane perpendicular)
-const tube = (part, a, b, sx, sz, color = K.carbon, seg = 8) => limb(part, a, b, 1, 1, color, false, seg, sx / 2, sz / 2);
+const tube = (part, a, b, sx, sz, color = K0.carbon, seg = 8) => limb(part, a, b, 1, 1, color, false, seg, sx / 2, sz / 2);
 function box(part, c, s, color, outline = false, rot = null) { return ell(part, c, s, color, outline, rot, BOXG); }
 const BOXG = new THREE.BoxGeometry(2, 2, 2); // half-extent 1 → pass half sizes
 
@@ -111,7 +111,9 @@ gl_Position = projectionMatrix * mvPosition;`);
 }
 
 // ---------- the model ----------
-export function createRider() {
+// opts.colors overrides palette entries (bots of the group ride, v0.5.58: other jerseys / helmets)
+export function createRider(opts = {}) {
+  const K = { ...K0, ...(opts.colors || {}) };
   const group = new THREE.Group(); group.name = 'rider';
   const toon = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: gradient() });
   const olm = outlineMat();

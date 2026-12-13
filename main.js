@@ -12,6 +12,8 @@ import { buildCoastRoad } from './coast-road.js';
 import { addChalets } from './chalets.js';
 import { addFinishChalet } from './finish-chalet.js';
 import { createRider } from './rider.js';
+import { createPeloton, loadPelotonSettings, savePelotonSettings } from './peloton.js';
+import { BIKE } from './physics.js';
 import { createSensors } from './sensors.js';
 import { mountPairingUi } from './relay-link.js';
 import { addRoadside } from './roadside.js';
@@ -153,6 +155,10 @@ let ftpTestRecoveryTarget = 0; // Store ERG target when showing prompt
 
 // --- FTP & zones de puissance Coggan (modifier ici) ---
 const FTP_KEY = 'vv.ftp';
+// Group ride (peloton.js): bots + drafting
+let pelotonSettings = loadPelotonSettings();
+let peloton = null;
+let draftRed = 0; // player's CdA reduction from the draft (0..0.36)
 let FTP_W = Number(localStorage.getItem(FTP_KEY)) || 160; // saved locally, default 160 W
 let rideStarted = false;
 let arrivedFinish = false;
@@ -207,6 +213,14 @@ let rideStartTime = 0; // Wall clock time when ride actually started
     });
   });
   
+  // Group ride (v0.5.58): number of bot riders and their pace, persisted
+  {
+    const cnt = document.getElementById('bots-count'), pc = document.getElementById('bots-pace');
+    const save = () => { pelotonSettings = { count: Number(cnt.value), pace: pc.value }; savePelotonSettings(pelotonSettings); };
+    cnt.value = String(pelotonSettings.count); pc.value = pelotonSettings.pace;
+    cnt.onchange = save; pc.onchange = save;
+  }
+
   // Graphics quality selector - set to current quality
   const qualitySelect = document.getElementById('graphics-quality');
   qualitySelect.value = graphicsSettings.quality;
@@ -277,6 +291,7 @@ const hud = {
   dist: document.getElementById('dist'),
   alt: document.getElementById('alt'),
   rideTime: document.getElementById('ride-time'),
+  draft: document.getElementById('draft-ind'),
 };
 
 function formatRideTime(seconds) {
@@ -326,6 +341,7 @@ let villageSigns = []; // Village/hamlet road signs
 const riderModel = createRider();
 const rider = riderModel.group;
 scene.add(rider);
+const playerBike = () => (draftRed > 0 ? { ...BIKE, cda: BIKE.cda * (1 - draftRed) } : BIKE);
 
 // Chase camera offset behind / above the rider (v0.5.52: closer than the old 9 m / 4 m, rider reads bigger)
 const CHASE_BACK = 5.9, CHASE_UP = 2.8;
@@ -368,7 +384,7 @@ let gear = GEAR_NEUTRAL;
 let routeGrade = 0; // pente GPX courante (mise à jour dans tick)
 // Consigne home trainer FTMS = 50 % de la pente GPX + décalage de la vitesse virtuelle (renvoyée à chaque changement)
 const TRAINER_GRADE_SCALE = 0.5;
-const trainerGrade = () => routeGrade * TRAINER_GRADE_SCALE + (gear - GEAR_NEUTRAL) * GRADE_PER_GEAR;
+const trainerGrade = () => (routeGrade - (peloton ? peloton.player.gradeEq : 0)) * TRAINER_GRADE_SCALE + (gear - GEAR_NEUTRAL) * GRADE_PER_GEAR; // draft: lighter resistance
 const pushTrainer = () => { 
   try { 
     if (!isERGActive()) {
@@ -858,7 +874,7 @@ function tick(forcedDt) {
       hud.source.textContent = state.source;
     }
     const here = sampleTrack(track, distanceM);
-    physV = (homeIntro || homeArrival) ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y);
+    physV = (homeIntro || homeArrival) ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y, playerBike());
     hud.speed.textContent = (physV * 3.6).toFixed(1);
     if (rideStarted && !homeIntro && !homeArrival) {
       // Initialize ride start time on first frame after scene loads
@@ -898,6 +914,12 @@ function tick(forcedDt) {
       roadY = Math.max(pos.y, groundAt(pos.x, pos.z), groundAt(pos.x + nx, pos.z + nz), groundAt(pos.x - nx, pos.z - nz)); }
     rider.position.set(pos.x, roadY + 0.42, pos.z);
     riderModel.update(dt, state.cadence, physV);
+    if (peloton) {
+      peloton.update(dt, distanceM, physV, !!(rideStarted && !homeIntro && !homeArrival));
+      draftRed = peloton.player.red;
+      const sv = Math.round(peloton.player.saving * 100);
+      if (sv >= 3) { hud.draft.style.display = ''; hud.draft.textContent = 'Drafting −' + sv + '%'; } else hud.draft.style.display = 'none';
+    }
     if (updateMinimap) updateMinimap(pos, dir);
     
     // Check for village signs
@@ -946,6 +968,7 @@ function tick(forcedDt) {
       camera.position.set(o.x, o.y, o.z);
       camera.lookAt(o.lx, o.ly, o.lz);
     }
+    if (peloton) peloton.render(dt, camera);
     if (sun && sunDirection) {
       sun.position.set(pos.x + sunDirection.x * 100, pos.y + sunDirection.y * 100, pos.z + sunDirection.z * 100);
       sun.target.position.set(pos.x, pos.y, pos.z);
@@ -1209,6 +1232,10 @@ function loadRoute() {
       const s = sampleTrack(track, 0);
       camPos.set(s.pos.x - s.dir.x * CHASE_BACK, s.pos.y + CHASE_UP, s.pos.z - s.dir.z * CHASE_BACK);
       rideCameras.reset();
+      if (peloton) peloton.dispose();
+      peloton = pelotonSettings.count > 0 ? createPeloton({ scene, sampleTrack, groundAt, getFtp: () => FTP_W, settings: pelotonSettings }) : null;
+      if (peloton) { peloton.reset(track, distanceM, route.loop !== false); console.log('Group ride:', pelotonSettings.count, 'riders,', pelotonSettings.pace); }
+      if (localStorage.getItem('vv.debug') === '1') window.veloPeloton = peloton;
       window._routeReady = true;
       planRidePhotos();
       
