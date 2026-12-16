@@ -7,6 +7,7 @@ import { stepSpeed } from './physics.js';
 // Expose THREE for debug tools
 window.THREE = THREE;
 import { createMinimap } from './minimap.js';
+import { registerMinimap, phoneMapCollapsed } from './mobile-hud.js';
 import { setupSky, addClouds, buildRoad } from './decor.js';
 import { buildCoastRoad } from './coast-road.js';
 import { addChalets } from './chalets.js';
@@ -920,7 +921,7 @@ function tick(forcedDt) {
       const sv = Math.round(peloton.player.saving * 100);
       if (sv >= 3) { hud.draft.style.display = ''; hud.draft.textContent = 'Drafting −' + sv + '%'; } else hud.draft.style.display = 'none';
     }
-    if (updateMinimap) updateMinimap(pos, dir);
+    if (updateMinimap && !phoneMapCollapsed()) updateMinimap(pos, dir); // phone: map folded into an icon, no redraw
     
     // Check for village signs
     if (villageSigns.length > 0 && !homeIntro) {
@@ -1185,10 +1186,12 @@ function loadRoute() {
       const classifyFn = terrain.classify || (() => 'flat');
       updateMinimap = createMinimap(track, 200, classifyFn, teleportTo, route.zoneColors);
       minimapCanvas = updateMinimap.canvas; // Store reference for show/hide
+      registerMinimap(minimapCanvas); // phone layout (v0.5.59)
       
       // Hide minimap in workout modes (to avoid overlap with power indicators)
       if (selectedMode !== 'free') {
         minimapCanvas.style.display = 'none';
+        minimapCanvas.classList.add('workout-hidden'); registerMinimap(minimapCanvas);
         console.log('Minimap hidden: workout mode active');
       }
       

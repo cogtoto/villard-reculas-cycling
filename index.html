@@ -49,16 +49,16 @@
   </head>
   <body>
     <div id="hud">
-      <div>Power: <strong id="watts">—</strong> W <span id="zone" class="zone">—</span></div>
-      <div>Your FTP: <strong id="ftp">—</strong> W <span id="pctftp" style="opacity:.75"></span></div>
-      <div>Cadence: <strong id="cadence">—</strong> rpm</div>
-      <div id="hr-field" style="display:none">Heart rate: ♥ <strong id="hr-bpm">—</strong> bpm</div>
-      <div>Speed: <strong id="speed">—</strong> km/h <span id="draft-ind" style="display:none;margin-left:6px;padding:0 6px;border-radius:4px;background:#1e8449;color:#fff;font-weight:700">Drafting</span></div>
-      <div>Grade: <strong id="grade">—</strong> % (GPX) · Alt: <strong id="alt">—</strong> m</div>
-      <div>Distance: <strong id="dist">—</strong> km</div>
-      <div>Time: <strong id="ride-time">00:00</strong></div>
-      <div>Source: <strong id="source">—</strong></div>
-      <div><button id="ble-btn" style="margin:4px 0;padding:4px 8px;border-radius:6px;border:0;background:#2e86de;color:#fff;font-weight:600">Connect HomeTrainer</button></div>
+      <div class="h-power"><span class="lab">Power: </span><strong id="watts">—</strong><span class="unit"> W</span> <span id="zone" class="zone">—</span></div>
+      <div class="h-ftp"><span class="lab">Your FTP: </span><strong id="ftp">—</strong><span class="unit"> W</span> <span id="pctftp" style="opacity:.75"></span></div>
+      <div class="h-cad"><span class="lab">Cadence: </span><strong id="cadence">—</strong><span class="unit"> rpm</span></div>
+      <div id="hr-field" class="h-hr" style="display:none"><span class="lab">Heart rate: </span>♥ <strong id="hr-bpm">—</strong><span class="unit"> bpm</span></div>
+      <div class="h-speed"><span class="lab">Speed: </span><strong id="speed">—</strong><span class="unit"> km/h</span> <span id="draft-ind" style="display:none;margin-left:6px;padding:0 6px;border-radius:4px;background:#1e8449;color:#fff;font-weight:700">Drafting</span></div>
+      <div class="h-grade"><span class="lab">Grade: </span><strong id="grade">—</strong><span class="unit"> %</span><span class="lab"> (GPX)</span><span class="sep" style="display:none"> · </span><span class="lab"> · Alt: </span><strong id="alt">—</strong><span class="unit"> m</span></div>
+      <div class="h-dist"><span class="lab">Distance: </span><strong id="dist">—</strong><span class="unit"> km</span></div>
+      <div class="h-time"><span class="lab">Time: </span><strong id="ride-time">00:00</strong></div>
+      <div class="h-source"><span class="lab">Source: </span><strong id="source">—</strong></div>
+      <div class="h-ble"><button id="ble-btn" style="margin:4px 0;padding:4px 8px;border-radius:6px;border:0;background:#2e86de;color:#fff;font-weight:600">Connect HomeTrainer</button></div>
     </div>
     <div id="coaching-message"></div>
     <style>
