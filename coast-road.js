@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { ROAD_Y_LIFT, ROAD_VERGE_LIFT, ROAD_WIDTH } from './road-corridor.js';
 import { makeAsphaltTexture, makeShoulderTexture } from './road-surface.js';
+import { inPort } from './coast-seaside.js';
+import { PORNICHET_HOUSE } from './pornichet-house.js';
 
 const ROAD_TILE_M = 12;
 const SH_UNDER = 0.45, SH_W = 2.6;
@@ -166,6 +168,36 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
     for (const t of [8, 12, 17]) { const k = terrain.classAt(p.x + nx * s * t, p.z + nz * s * t); if (k === 10 || k === 2) c++; }
     sandy[s][i] = c >= 2 ? 1 : 0;
   }
+  // ---- sandy packed-dirt stretches ("route en terre, couleur sable") on scenic coastal sections
+  const dirt = dirtMask(track, terrain, normals, pts, cum);
+  const dirtIdx = [], transIdx = [];
+  for (let i = 0; i < n - 1; i++) {
+    if (pts[i].dup || pts[i + 1].dup) continue;
+    const k = i * 2, tri = [k, k + 2, k + 1, k + 1, k + 2, k + 3];
+    if (dirt.core[i] && dirt.core[i + 1]) dirtIdx.push(...tri);
+    else if (dirt.band[i] || dirt.band[i + 1]) transIdx.push(...tri);
+  }
+  let dirtCalls = 0;
+  if (dirtIdx.length) {
+    const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, dirtIdx);
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: makeDirtTexture(width, ROAD_TILE_M), roughness: 1, side, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 }));
+    m.receiveShadow = true; m.frustumCulled = false; m.renderOrder = 3; scene.add(m); dirtCalls++;
+  }
+  if (transIdx.length) { // asphalt → dirt over ~9 m, with a ragged front
+    const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT + 0.004, 0, 1, ROAD_TILE_M, transIdx);
+    const aA = new Float32Array(n * 2); for (let i = 0; i < n; i++) { aA[i * 2] = dirt.alpha[i]; aA[i * 2 + 1] = dirt.alpha[i]; }
+    g.setAttribute('aDirt', new THREE.BufferAttribute(aA, 1));
+    const mat = new THREE.MeshStandardMaterial({ map: makeDirtTexture(width, ROAD_TILE_M, true), roughness: 1, side, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -14 });
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; varying float vDirt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDirt = aDirt;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDirt;')
+        .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.a *= smoothstep(0.5 - 0.22 * (diffuseColor.a * 2.0 - 0.5) - 0.12, 0.5 - 0.22 * (diffuseColor.a * 2.0 - 0.5) + 0.12, vDirt);');
+    };
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true; m.frustumCulled = false; m.renderOrder = 4; scene.add(m); dirtCalls++;
+  }
+  function withoutDirt(idx) { const out = []; for (let q = 0; q < idx.length; q += 6) { const i = idx[q] / 2; if (dirt.core[i] && dirt.core[i + 1]) continue; out.push(...idx.slice(q, q + 6)); } return out; }
+
   for (let i = 0; i < n - 1; i++) {
     if (pts[i].dup || pts[i + 1].dup) continue;
     const k = i * 2, tri = [k, k + 2, k + 1, k + 1, k + 2, k + 3];
@@ -176,7 +208,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   if (townIdx.length) {
     // même asphalte strié qu'hors ville (edgeM=0 : bords opaques, au ras du trottoir)
     const asphalt = makeAsphaltTexture(width, ROAD_TILE_M, 0);
-    const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, townIdx);
+    const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, withoutDirt(townIdx));
     const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt, ...matOpts }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
     const vergeMat = new THREE.MeshStandardMaterial({
@@ -196,17 +228,17 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   if (countryIdx.length) {
     const OVER = 0.3;
     const asphalt = makeAsphaltTexture(width + OVER * 2, ROAD_TILE_M);
-    const g = ribbon(pts, cum, normals, h + OVER, -h - OVER, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, countryIdx);
+    const g = ribbon(pts, cum, normals, h + OVER, -h - OVER, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, withoutDirt(countryIdx));
     const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt, ...matOpts, alphaTest: 0.5 }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
-    const turf = { meadow: [142, 160, 104], meadowDark: [118, 140, 86] }; // moins acidulé que Villard, plus proche du gazon côtier
+    const turf = { meadow: [118, 164, 88], meadowDark: [94, 140, 68], gravel: [206, 188, 146], dirt: [190, 172, 130] }; // gazon côtier frais (pas de kaki), bord sable clair (pas de gravier gris)
     const texDown = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false, turf);
     const texUp = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, true, turf);
     const shMat = (map) => new THREE.MeshStandardMaterial({
       map, roughness: 1, side, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4
     });
-    const texSand = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false, { meadow: [226, 210, 166], meadowDark: [206, 188, 146] });
+    const texSand = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false, { meadow: [230, 216, 172], meadowDark: [214, 198, 152], gravel: [222, 206, 162], dirt: [210, 192, 148] });
     const mats = [shMat(texDown), shMat(texUp), shMat(texSand)];
     for (const s of [1, -1]) {
       const inner = s * (h - SH_UNDER), outer = s * (h - SH_UNDER + SH_W);
@@ -283,8 +315,96 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   }));
 
   const townM = townIdx.length / 6, countryM = countryIdx.length / 6, liveM = live.length / 6;
-  const info = { town: townM | 0, country: countryM | 0, live: liveM | 0, apronPave: paveN, apronLawn: lawnN, nudgedOffBeach: nudged };
+  const info = { town: townM | 0, country: countryM | 0, live: liveM | 0, apronPave: paveN, apronLawn: lawnN, dirt: dirt.info, dirtCalls, nudgedOffBeach: nudged };
   console.log('Coast road:', JSON.stringify(info));
   if (typeof window !== 'undefined') window._coastRoad = info;
   return info;
+}
+
+// ---- sandy packed-dirt road ("chemin de terre couleur sable")
+// Warm compacted ochre earth, two slightly darker wheel tracks, packed gravel grain, soft sandy edges.
+function makeDirtTexture(widthM, lenM, withNoise = false) {
+  const W = 512, H = 1024, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), img = g.createImageData(W, H), D = img.data;
+  const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const vn = (x, y, P) => { const xi = Math.floor(x), yi = Math.floor(y); let fx = x - xi, fy = y - yi; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const w = (a, b) => hash(((a % P) + P) % P, ((b % P) + P) % P);
+    return (w(xi, yi) * (1 - fx) + w(xi + 1, yi) * fx) * (1 - fy) + (w(xi, yi + 1) * (1 - fx) + w(xi + 1, yi + 1) * fx) * fy; };
+  const PY = 16;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4, u = x / W, um = u * widthM, vm = y / H;
+    const macro = vn(u * 4, vm * PY * 0.5, 64) * 0.6 + vn(u * 9 + 5, vm * PY, 64) * 0.4;
+    const streak = vn(u * 40, vm * PY * 0.35, 128);                 // lengthwise compacted streaks
+    const grain = hash(x, y);
+    let l = 0.93 + (macro - 0.5) * 0.13 + (streak - 0.5) * 0.07 + (grain - 0.5) * 0.09;
+    if (grain > 0.972) l += 0.09; else if (grain < 0.03) l -= 0.1;   // small stones / hollows
+    // wheel tracks (bikes + carts): two pairs, slightly darker and smoother
+    const tw = Math.min(Math.abs(u - 0.33), Math.abs(u - 0.67));
+    const track = Math.max(0, 1 - tw / 0.07);
+    l -= track * track * 0.085;
+    // centre ridge a touch lighter
+    l += Math.max(0, 1 - Math.abs(u - 0.5) / 0.08) * 0.025;
+    // edges: paler loose sand, slightly ragged
+    const de = Math.min(um, widthM - um), rag = 0.18 + 0.3 * vn((um < widthM / 2 ? 3 : 40) + vm * PY * 3, vm * PY * 3, 128);
+    let r = 214, gg = 182, b = 132;
+    if (de < 0.55 + rag) { const k = Math.min(1, (0.55 + rag - de) / 0.6) * 0.55; r += (230 - r) * k; gg += (208 - gg) * k; b += (164 - b) * k; }
+    D[o] = Math.min(255, r * l); D[o + 1] = Math.min(255, gg * l); D[o + 2] = Math.min(255, b * l);
+    D[o + 3] = withNoise ? Math.round(vn(u * 14, vm * PY * 1.5, 64) * 255) : 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+// Dirt stretches: km ranges of the ride (GPX km, house extension included), chosen on scenic
+// coastal sections; towns, the ports and the house stay asphalt. Each stretch is trimmed to
+// points where the sea side is beach / dunes / heath / rocks and both ends fade over ~9 m.
+const DIRT_KM = [
+  [0.45, 1.95],    // Bonne Source seafront (outbound)
+  [3.0, 8.4],      // La Baule bay, beach road (outbound)
+  [11.9, 13.45],   // dunes after Le Pouliguen
+  [18.6, 20.35],   // dunes before Le Croisic
+  [25.75, 26.7],   // Le Croisic, wild coast side of the loop
+  [29.7, 31.3],    // dunes, return
+  [36.6, 37.7],    // dunes, return
+  [42.4, 46.7],    // La Baule bay, return
+  [48.0, 49.35],   // Bonne Source, return
+];
+function dirtMask(track, terrain, normals, pts, cum) {
+  const n = pts.length, core = new Uint8Array(n), band = new Uint8Array(n), alpha = new Float32Array(n);
+  const off = track.homeStart?.dJoin || 0;
+  const [hx, hz] = terrain.toXZ(PORNICHET_HOUSE.lat, PORNICHET_HOUSE.lon);
+  const coastal = (k) => k === 1 || k === 2 || k === 3 || k === 8 || k === 10 || k === 11;
+  const cand = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], km = (cum[i] - off) / 1000;
+    if (!DIRT_KM.some(([a, b]) => km >= a && km <= b)) continue;
+    const [lat, lon] = terrain.toLL(p.x, p.z);
+    if (inPort(lat, lon, 0.001) || (p.x - hx) ** 2 + (p.z - hz) ** 2 < 170 * 170) continue;
+    const [nx, nz] = normals[i]; let best = 0;
+    for (const s of [1, -1]) { let c = 0; for (const t of [10, 16, 24, 34, 46]) if (coastal(terrain.classAt(p.x + nx * s * t, p.z + nz * s * t))) c++; best = Math.max(best, c); }
+    if (best >= 2) cand[i] = 1;
+  }
+  // keep runs ≥ 220 m, close holes ≤ 40 m
+  const runs = []; let st = -1;
+  for (let i = 0; i <= n; i++) { const on = i < n && cand[i]; if (on && st < 0) st = i; if (!on && st >= 0) { runs.push([st, i - 1]); st = -1; } }
+  const merged = [];
+  for (const r of runs) { const last = merged[merged.length - 1]; if (last && cum[r[0]] - cum[last[1]] <= 40) last[1] = r[1]; else merged.push([...r]); }
+  const stretches = [];
+  const TR = 9;
+  for (const [a, b] of merged) {
+    if (cum[b] - cum[a] < 220) continue;
+    stretches.push([+(cum[a] / 1000).toFixed(2), +(cum[b] / 1000).toFixed(2)]);
+    for (let i = a; i <= b; i++) {
+      const e = Math.min(cum[i] - cum[a], cum[b] - cum[i]);
+      band[i] = 1;
+      alpha[i] = Math.max(alpha[i], Math.min(1, e / TR));
+      if (e >= TR) core[i] = 1;
+    }
+  }
+  const info = stretches.map(([a, b]) => `${a}-${b}`);
+  console.log('Coast road dirt stretches (track km):', info.join(', '));
+  return { core, band, alpha, info };
 }

@@ -272,6 +272,13 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     }
     list.push({ x, z, y: y - 0.2, w, l, ang, h, nat: nat || '', zone: zoneOf(lon), lat, lon, port });
   }
+  // v0.5.62 follow-up: fewer houses outside the two ports (~50 % removed), spaced out pastel villas
+  let nThin = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const b = list[i]; if (b.port || b.nat === 'E') continue;
+    if (hash(b.x * 0.071 + 3.3, b.z * 0.093 - 1.7) < 0.5) { list.splice(i, 1); nThin++; }
+  }
+  console.log('Seaside houses thinned:', nThin, 'removed outside the ports');
   const walls = { white: [0xf6f4ee, 0xf2efe6, 0xfaf9f4], cream: [0xece2cc, 0xe6d9bd, 0xefe4cf, 0xe9dccb], granite: [0xa59d90, 0x9b958b, 0xaaa294, 0x8f8a82], block: [0xf2eee4, 0xe9e4d8, 0xf5f2ea] };
   const slate = [0x3b414b, 0x444b55, 0x4e555f, 0x383d44];
   for (const b of list) {

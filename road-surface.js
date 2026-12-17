@@ -80,7 +80,7 @@ export function makeAsphaltTexture(widthM, lenM, edgeM = 0.32) {
 export function makeShoulderTexture(widthM, lenM, underM, uphill = false, colors = {}) {
   const W = 256, H = 1024, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const g = cv.getContext('2d'), img = g.createImageData(W, H), D = img.data, PY = 24;
-  const meadow = colors.meadow || [127, 184, 86], meadowDark = colors.meadowDark || [96, 150, 62], gravel = [124, 117, 104], dirt = [116, 104, 82];
+  const meadow = colors.meadow || [127, 184, 86], meadowDark = colors.meadowDark || [96, 150, 62], gravel = colors.gravel || [124, 117, 104], dirt = colors.dirt || [116, 104, 82];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const o = (y * W + x) * 4, m = (x / W) * widthM - underM; // metres from paved edge
     const nyv = (y / H) * PY;

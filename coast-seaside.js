@@ -84,8 +84,12 @@ export function seasideRasters(dem, assets, track) {
     for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) { const l = idx.get(key(cx + a, cz + c)); if (l) for (const p of l) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < b) b = d; } }
     return Math.sqrt(b); };
   const verge = new Uint8Array(N); // 1 = sandy verge (seaward, 2-7 m off the road)
+  const coastal = new Uint8Array(N); // 1 = within ~130 m of the road, outside the ports and the house (recolour grass)
+  const markCoastal = (x, z) => { const [la, lo] = toLL(x, z); if (hold(x, z, la, lo)) return;
+    for (let a = -130; a <= 130; a += 6) for (let b = -130; b <= 130; b += 6) { if (a * a + b * b > 130 * 130) continue; const k = pix(x + a, z + b); if (k >= 0) coastal[k] = 1; } };
   let nDune = 0, nHeath = 0;
   const hold = (x, z, lat, lon) => inPort(lat, lon) || (x - hx) ** 2 + (z - hz) ** 2 < 130 * 130;
+  for (let q = 0; q < dense.length; q += 2) markCoastal(dense[q].x, dense[q].z);
   for (let q = 0; q < dense.length; q++) {
     const p = dense[q];
     for (const s of [1, -1]) {
@@ -148,14 +152,30 @@ export function seasideRasters(dem, assets, track) {
           if (b < 10) mix(q, 0xc9, 0xb2, 0x88, 0.75 * (1 - b / 10));                          // wet band along the waterline
           continue; }
         if (c === DUNE) { const n = fbm(X / 7, Y / 7), m = vnoise(X / 1.7 + 30, Y / 1.7);
-          if (n > 0.62 || (n > 0.5 && m > 0.6)) mix(q, 0x9e + m * 20, 0xa6 + m * 16, 0x62, 0.9);   // marram patches
-          else mix(q, 0xe6 + (m - 0.5) * 16, 0xd6 + (m - 0.5) * 16, 0xa8, 0.9);                    // loose dune sand
+          // clean warm golden / ivory sand, subtle warm shading (no olive)
+          const sh = (n - 0.5) * 14 + (m - 0.5) * 8;
+          mix(q, 0xec + sh, 0xdb + sh, 0xb0 + sh * 1.1, 0.9);
           continue; }
         if (c === HEATH) { const n = fbm(X / 6, Y / 6), m = vnoise(X / 1.5, Y / 1.5 + 50);
-          if (m > 0.78) mix(q, 0xd8, 0xc0, 0x3c, 0.85);                                          // gorse in flower
-          else mix(q, 0x7f + n * 30, 0x96 + n * 18, 0x55, 0.85);
+          // coastal heath: sandy ground (warm golden sand) mottled with fresh coastal green, never olive / khaki
+          const sh = (n - 0.5) * 12 + (m - 0.5) * 6;
+          if (n > 0.56) { const lum = 0.9 + m * 0.18; mix(q, 0x74 * lum, 0xa8 * lum, 0x56 * lum, 0.85); }   // fresh green patches
+          else if (m > 0.86) mix(q, 0xdc, 0xb8, 0x3a, 0.8);                                       // a little gorse in flower
+          else mix(q, 0xe4 + sh, 0xd2 + sh, 0xa6 + sh * 1.1, 0.86);                               // warm sand
           continue; }
-        if (verge[k]) { const n = fbm(X / 3, Y / 3); if (n > 0.42) mix(q, 0xe2, 0xd2, 0xa6, Math.min(0.85, (n - 0.42) * 4)); }
+        if (verge[k]) { const n = fbm(X / 3, Y / 3); mix(q, 0xe6, 0xd5, 0xaa, 0.55 + 0.3 * n); continue; }
+        // grassy ground near the road: fresh sea-breeze green instead of the aerial photo's khaki / olive
+        if (coastal[k] && c !== 1 && c !== 2 && c !== 3 && c !== 4 && c !== 8 && c !== DUNE) {
+          const r0 = px[q], g0 = px[q + 1], b0 = px[q + 2];
+          // dry khaki / olive lawn, verge or 'dune grass' (incl. the khaki repaint of the Bonne Source seafront strip)
+          const khaki = r0 > 110 && g0 > 110 && g0 > b0 + 22 && r0 > b0 + 18 && r0 > g0 - 28 && r0 < g0 + 22;
+          // dull grey-olive strip beside the road (e.g. sea side of the dune stretches): repaint as warm sand
+          const greyOlive = r0 > 80 && r0 < 185 && g0 > b0 + 6 && r0 > b0 + 2 && Math.abs(r0 - g0) < 16 && !(r0 > b0 + 40);
+          if (greyOlive && !khaki) { const n = fbm(X / 4, Y / 4); mix(q, 0xe6 + (n - 0.5) * 12, 0xd5 + (n - 0.5) * 12, 0xaa + (n - 0.5) * 12, 0.8); }
+          else if (khaki || ((c === 6 || c === 9) ? (g0 >= r0 - 10 && g0 > b0 + 8) : (g0 > r0 + 4 && g0 > b0 + 18))) { const n = fbm(X / 5, Y / 5), m = vnoise(X / 1.6, Y / 1.6);
+            const lum = 0.86 + n * 0.2 + (m - 0.5) * 0.08;
+            mix(q, 0x7c * lum, 0xae * lum, 0x58 * lum, 0.78); }
+        }
       } }
     g.putImageData(id, 0, 0);
     assets.color.image = cv; assets.color.needsUpdate = true;
@@ -188,7 +208,7 @@ function colorGeo(geo, f) { const P = geo.attributes.position, c = new Float32Ar
   geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); return geo; }
 
 function tuftGeometry() { // 7 marram blades, leaning out, straw tips
-  const pos = [], col = [], base = [0.42, 0.5, 0.26], tip = [0.86, 0.8, 0.52];
+  const pos = [], col = [], base = [0.36, 0.58, 0.30], tip = [0.70, 0.80, 0.46];
   for (let b = 0; b < 7; b++) { const a = b * 2.39996 + 0.3, r = 0.05 + (b % 3) * 0.05, lean = 0.25 + (b % 2) * 0.2, h = 0.62 + ((b * 37) % 5) * 0.08, w = 0.045;
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r, px = -Math.sin(a) * w, pz = Math.cos(a) * w, tx = cx + Math.cos(a) * lean, tz = cz + Math.sin(a) * lean;
     pos.push(cx - px, 0, cz - pz, cx + px, 0, cz + pz, tx, h, tz); col.push(...base, ...base, ...tip); }
@@ -348,7 +368,7 @@ export function addSeasideDecor(scene, track, T, town) {
 
   // ---- meshes
   const sandMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const moundGeo = colorGeo(new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z, o) => o.setRGB(0.82, 0.73, 0.53).lerp(new THREE.Color(0.55, 0.58, 0.33), Math.min(1, Math.max(0, (y - 0.45) / 0.4)) * 0.7));
+  const moundGeo = colorGeo(new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z, o) => o.setRGB(0.80, 0.71, 0.52).lerp(new THREE.Color(0.95, 0.88, 0.70), Math.min(1, Math.max(0, (y - 0.35) / 0.5)) * 0.8));
   { const P = moundGeo.attributes.position; for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i), y = P.getY(i); const w = 1 + (hash01(Math.round(x * 9), Math.round(z * 9)) - 0.5) * 0.18 * y; P.setXYZ(i, x * w, y * (0.85 + 0.3 * hash01(Math.round(z * 7), Math.round(x * 7))), z * w); } moundGeo.computeVertexNormals(); }
   chunks(scene, moundGeo, sandMat, mounds, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ang), new THREE.Vector3(it.len / 2, it.h, it.wid / 2)); im.setMatrixAt(i, m); im.setColorAt(i, c.setRGB(0.96 + it.tone * 0.06, 0.97 + it.tone * 0.03, 0.95)); }, 1100, 'veg', list, 800);
   const tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -357,8 +377,8 @@ export function addSeasideDecor(scene, track, T, town) {
   const fenceGeo = new THREE.PlaneGeometry(6.2, 1.15); fenceGeo.translate(0, 0.575, 0);
   const fenceMat = new THREE.MeshLambertMaterial({ map: fenceTexture(), side: THREE.DoubleSide, alphaTest: 0.5 });
   chunks(scene, fenceGeo, fenceMat, fences, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ang), new THREE.Vector3(1, 1, 1)); im.setMatrixAt(i, m); }, 700, 'veg', list);
-  const gorseGeo = colorGeo(new THREE.IcosahedronGeometry(1, 0).scale(1, 0.6, 1).translate(0, 0.35, 0), (x, y, z, o) => o.setRGB(0.36, 0.48, 0.24));
-  chunks(scene, gorseGeo, sandMat, gorse, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.a), new THREE.Vector3(it.s, it.s, it.s)); im.setMatrixAt(i, m); im.setColorAt(i, it.bloom ? c.setRGB(1.75, 1.45, 0.5) : c.setRGB(1, 1, 1)); }, 700, 'veg', list);
+  const gorseGeo = colorGeo(new THREE.IcosahedronGeometry(1, 0).scale(1, 0.6, 1).translate(0, 0.35, 0), (x, y, z, o) => o.setRGB(1, 1, 1));
+  chunks(scene, gorseGeo, sandMat, gorse, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.a), new THREE.Vector3(it.s, it.s, it.s)); im.setMatrixAt(i, m); im.setColorAt(i, it.bloom ? c.setRGB(0.95, 0.78, 0.22) : c.setRGB(0.30 + (i % 5) * 0.012, 0.52 + (i % 3) * 0.02, 0.27)); }, 700, 'veg', list);
   // parasol: pole + 8-sided canopy (merged, vertex colours: white pole, canopy tinted by instance colour)
   const pole = new THREE.CylinderGeometry(0.03, 0.03, 2.1, 4).translate(0, 1.05, 0), canopy = new THREE.ConeGeometry(1.15, 0.45, 8, 1, true).translate(0, 2.15, 0);
   const pg = mergeTwo(colorGeo(pole, (x, y, z, o) => o.setRGB(0.55, 0.55, 0.55)), colorGeo(canopy, (x, y, z, o) => o.setRGB(1, 1, 1)));
