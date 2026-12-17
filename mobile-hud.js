@@ -1,4 +1,4 @@
-// Phone layout (v0.5.59): on a smartphone-sized screen, a compact top-left HUD and a minimap
+// Phone layout (v0.5.59, tap-to-teleport on the open map v0.5.60): on a smartphone-sized screen, a compact top-left HUD and a minimap
 // folded into a small round icon that expands when tapped. Desktop / laptop layout untouched.
 //
 // Detection: the shorter screen side is at most 500 CSS px (phones in portrait and in landscape),
@@ -64,6 +64,7 @@ body.is-phone #coaching-message { font-size: 13px; padding: 6px 10px; border-rad
   align-items: center; justify-content: center; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
 body.is-phone #map-toggle.show { display: flex; }
+body.is-phone.map-open #map-toggle.show { z-index: 32; } /* above the backdrop, so the icon can close the open map */
 #map-toggle:active { transform: scale(.94); }
 #map-toggle svg { width: 22px; height: 22px; display: block; }
 body.is-phone canvas.minimap { display: none !important; }
@@ -113,9 +114,8 @@ function setOpen(v) {
     if (open) {
       const s = expandedSize();
       canvas.style.width = s + 'px'; canvas.style.height = s + 'px';
-      canvas.style.pointerEvents = 'none'; // a tap on the open map closes it instead of teleporting
     } else {
-      canvas.style.width = ''; canvas.style.height = ''; canvas.style.pointerEvents = '';
+      canvas.style.width = ''; canvas.style.height = '';
     }
   }
   if (btn) {
@@ -132,7 +132,7 @@ function apply() {
     phone = p;
     document.body.classList.toggle('is-phone', phone);
     if (!phone && canvas) {
-      canvas.style.width = ''; canvas.style.height = ''; canvas.style.pointerEvents = '';
+      canvas.style.width = ''; canvas.style.height = '';
       canvas.classList.remove('map-collapsed');
     }
   }
@@ -154,7 +154,7 @@ function build() {
   backdrop = document.createElement('div'); backdrop.id = 'map-backdrop';
   backdrop.addEventListener('click', () => setOpen(false));
   document.body.append(btn, closeBtn, backdrop);
-  if (canvas) canvas.addEventListener('click', onMapTap, true);
+  if (canvas) canvas.addEventListener('click', onMapTap);
 
   // drafting badge: the game shows/hides #draft-ind inline; mirror it as a class to tidy the compact HUD
   const draft = document.getElementById('draft-ind'), hud = document.getElementById('hud');
@@ -171,7 +171,9 @@ function build() {
   apply();
 }
 
-function onMapTap(e) { if (phone && open) { e.stopImmediatePropagation(); setOpen(false); } }
+// v0.5.60: a tap on the open phone map teleports like on desktop (minimap.js click handler, bubble
+// phase), then the map folds back into its icon. Bubble phase: runs after the teleport handler.
+function onMapTap() { if (phone && open) setTimeout(() => setOpen(false), 0); }
 
 // Called by main.js once the minimap canvas exists.
 export function registerMinimap(cv) {
@@ -179,7 +181,7 @@ export function registerMinimap(cv) {
   canvas = cv;
   if (cv) cv.classList.add('minimap');
   build();
-  if (cv && !had) cv.addEventListener('click', onMapTap, true);
+  if (cv && !had) cv.addEventListener('click', onMapTap);
   if (cv && phone) cv.classList.add('map-collapsed');
   apply();
 }

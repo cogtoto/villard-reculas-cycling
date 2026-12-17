@@ -14,7 +14,10 @@ export function createMinimap(track, size = 180, classify = null, onPick = null,
     cv.title = 'Cliquer sur le parcours pour s’y téléporter';
     cv.addEventListener('click', (e) => {
       const r = cv.getBoundingClientRect();
-      const px = e.clientX - r.left, py = e.clientY - r.top;
+      // Phone layout enlarges the map (CSS size > `size`): bring the tap back to the map's own
+      // `size`-px coordinates. clientLeft/clientTop skip the border; unchanged at the normal 200 px size.
+      const kx = size / (cv.clientWidth || r.width), ky = size / (cv.clientHeight || r.height);
+      const px = (e.clientX - r.left - cv.clientLeft) * kx, py = (e.clientY - r.top - cv.clientTop) * ky;
       onPick(minX + (px - ox) / s, minZ + (py - oz) / s);
     });
   }
