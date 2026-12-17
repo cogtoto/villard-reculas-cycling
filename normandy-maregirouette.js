@@ -724,7 +724,7 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
   // overlay: title + skip hint (English UI)
   const ov = document.createElement('div');
   ov.id = 'home-intro';
-  ov.innerHTML = '<div class="hi-title">' + (home.title || 'La Mare-Girouette') + '</div><div class="hi-sub">' + (home.sub || 'Le Beuron · Normandy') + '</div><div class="hi-skip">Click or press any key to skip ▸</div>';
+  ov.innerHTML = '<div class="hi-title">' + (home.title || 'La Mare-Girouette') + '</div><div class="hi-sub">' + (home.sub || 'Le Beuron · Normandy') + '</div><div class="hi-skip">Press any key to skip ▸</div>';
   const st = document.createElement('style');
   st.textContent = `#home-intro{position:fixed;inset:0;z-index:50;pointer-events:none;font-family:system-ui,sans-serif;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.45)}
 #home-intro .hi-title{position:absolute;left:6vw;bottom:16vh;font-size:clamp(28px,4.4vw,64px);font-weight:800;letter-spacing:.5px;transition:opacity .8s}
@@ -740,13 +740,14 @@ export function createIntro({ home, track, camera, sampleTrack, groundAt, durati
   const nearBefore = camera.near; camera.near = 0.35; camera.updateProjectionMatrix(); // allow the close-up on the beagle (game near plane is 1 m)
   const finish = () => {
     if (intro.done) return; intro.done = true;
-    removeEventListener('keydown', skip, true); removeEventListener('pointerdown', skip, true);
+    removeEventListener('keydown', skip, true);
     camera.near = nearBefore; camera.updateProjectionMatrix();
     ov.remove(); st.remove(); for (const el of hidden) el.style.visibility = '';
     if (onDone) onDone();
   };
   const skip = (e) => { if (intro.t < 0.4) return; if (e && e.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return; finish(); };
-  addEventListener('keydown', skip, true); addEventListener('pointerdown', skip, true);
+  // v0.5.61: a click / tap on the screen no longer skips the house intro (Mare-Girouette, Pornichet); a key press still does
+  addEventListener('keydown', skip, true);
   intro.skip = finish;
   intro.update = (dt) => {
     if (intro.done) return false;
