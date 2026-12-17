@@ -31,7 +31,7 @@ export const COAST_ZONE_COLORS = {
   saltpan: 'rgba(170,200,205,.9)', marsh: 'rgba(150,155,120,.85)', wood: 'rgba(55,100,50,.85)',
   town: 'rgba(190,175,160,.85)', land: 'rgba(120,165,85,.8)'
 };
-const CLASS_NAME = ['land', 'sea', 'beach', 'rocks', 'saltpan', 'marsh', 'wood', 'town', 'sea', 'wood'];
+const CLASS_NAME = ['land', 'sea', 'beach', 'rocks', 'saltpan', 'marsh', 'wood', 'town', 'sea', 'wood', 'beach', 'land']; // 10 dune, 11 heath (coast-seaside)
 
 function loadImageData(url) {
   return new Promise((res, rej) => {
@@ -115,8 +115,11 @@ export function buildCoastTerrain(scene, track, dem, assets) {
   const distNear = (x, z, maxD = 300) => nearest(x, z, Math.ceil(maxD / CELL)).d;   // recherche élargie (distTo ne voit qu'à ~40-80 m)
 
   // --- Relief : MNT + classes IGN, route toujours dégagée et affleurante
+  const SS = assets.seaside;   // seaside pass: distance to water (m) for the beach slope
   const naturalY = (x, z) => {
     const k = classAt(x, z), d = demAt(x, z);
+    if (SS && (k === 2 || k === 3)) { const pi = SS.pix(x, z), b = pi < 0 ? 0 : SS.bd[pi];
+      return k === 2 ? Math.max(SEA + 0.1 + b * 0.03, Math.min(d, SEA + 0.35 + b * 0.07)) : Math.max(SEA + 0.25 + b * 0.05, Math.min(d, 9)); }
     if (k === 1) { const dl = seaDistAt(x, z); return Math.min(d > -2.9 ? d : -9, SEA - 0.5 - Math.min(10, dl * 0.04)); }
     if (k === 2 || k === 3) return Math.max(SEA - 2.5, Math.min(d, 9));
     if (k === 4) return Math.max(SEA + 1.2, d - 0.15); // oeillets
@@ -379,10 +382,16 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
         float spark = pow(max(dot(reflect(-L, nf), v), 0.0), 140.0);
         float g = smoothstep(0.30, 0.72, spark) * step(0.52, hsh) * dotm;
         col += vec3(1.0, 0.99, 0.94) * g * 1.55;
+        // seaside pass: a broad glitter path towards the sun (wider lobe, sparser facets) so the sea twinkles at a glance
+        vec3 nf2 = normalize(n + vec3(h21(cell + 3.1 + hsh) - 0.5, 0.0, h21(cell.yx - 7.7 + hsh) - 0.5) * 0.9);
+        float spark2 = pow(max(dot(reflect(-L, nf2), v), 0.0), 22.0);
+        float g2 = smoothstep(0.45, 0.85, spark2) * step(0.8, h21(cell * 1.7 + floor(uTime * 5.0))) * dotm;
+        col += vec3(1.0, 0.98, 0.9) * g2 * 1.3; g = max(g, g2);
         // écume : liseré blanc net sur le rivage + rouleaux plus dessinés
         float nz = vn(q * 0.08 + uTime * 0.15) * 0.6 + vn(q * 0.3 - uTime * 0.3) * 0.4;
         float edge = 1.0 - smoothstep(0.0, 2.3 + nz * 3.2, d);
         float rolls = smoothstep(0.86, 0.94, sin(d * 0.34 - uTime * 1.4 + nz * 3.0)) * (1.0 - smoothstep(3.0, 32.0, d));
+        rolls = max(rolls, smoothstep(0.9, 0.97, sin(d * 0.11 - uTime * 0.9 + nz * 2.0)) * smoothstep(20.0, 34.0, d) * (1.0 - smoothstep(40.0, 70.0, d)) * smoothstep(0.35, 0.7, nz)); // outer breakers
         float foam = smoothstep(0.30, 0.62, clamp(edge * 1.15 + rolls * (0.5 + 0.5 * nz), 0.0, 1.0));
         col = mix(col, vec3(1.0, 1.0, 1.0), foam * 0.95);
         float alpha = mix(0.98, 0.58, shallow * shallow);

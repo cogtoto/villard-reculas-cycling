@@ -5,6 +5,7 @@ import { inSeafrontStrip } from './coast-seaview.js';
 // Murs : un seul matériau instancié ; style par instance (attribut aStyle) -> enduit blanc/crème à volets, granit appareillé,
 // colombages anglo-normands (La Baule), immeubles, entrepôt (criée), église. Fenêtres / volets / portes procéduraux en shader.
 import * as THREE from 'three';
+import { inPort } from './coast-seaside.js';
 import { makeRoofGeometry } from './decor.js';
 import { bakeMerged, withNearCollapse, nearUniforms } from './lod-ring.js';
 import { nearTrackCells } from './coast.js';
@@ -251,6 +252,8 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     if (d > maxDist) continue;
     const [x, z] = T.toXZ(lat, lon);
     if (T.noBuild?.(x, z)) continue; // Pornichet house plot, Bonne Source seafront
+    const port = inPort(lat, lon), kc = T.classAt(x, z);
+    if (!port && (kc === 1 || kc === 2 || kc === 3 || kc === 10 || kc === 11)) continue; // seaside pass: high tide, dunes, heath
     const ca = Math.cos(ang), sa = Math.sin(ang); let clash = T.distTo(x, z) < 4;
     for (const [u, v] of [[0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) {
       if (clash) break; clash = T.distTo(x + (u * w * ca - v * l * sa), z - (u * w * sa + v * l * ca)) < 3.6;
@@ -258,7 +261,16 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     if (clash) continue;
     let y = Infinity;
     for (const [u, v] of [[0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]) y = Math.min(y, T.heightAt(x + (u * w * ca - v * l * sa), z - (u * w * sa + v * l * ca)));
-    list.push({ x, z, y: y - 0.2, w, l, ang, h, nat: nat || '', zone: zoneOf(lon), lat, lon });
+    if (!port && nat !== 'E' && (h > 12 || w * l > 450 || nat === 'I')) {
+      // seaside pass: outside the two ports, blocks and halls become a row of seaside villas
+      const long = w >= l, Lg = long ? w : l, n = Math.max(1, Math.min(3, Math.floor(Lg / 17))), ux = long ? ca : -sa, uz = long ? -sa : -ca;
+      for (let k = 0; k < n; k++) { const off = (k - (n - 1) / 2) * (Lg / n), hh = 7 + hash(x + k, z) * 3;
+        const vw = Math.min(long ? Lg / n - 3 : w, 15), vl = Math.min(long ? l : Lg / n - 3, 12);
+        if (T.distTo(x + ux * off, z + uz * off) < 9 || T.noBuild?.(x + ux * off, z + uz * off)) continue;
+        list.push({ x: x + ux * off, z: z + uz * off, y: y - 0.2, w: Math.max(8, vw), l: Math.max(7, vl), ang, h: hh, nat: '', zone: zoneOf(lon), lat, lon, seaside: true }); }
+      continue;
+    }
+    list.push({ x, z, y: y - 0.2, w, l, ang, h, nat: nat || '', zone: zoneOf(lon), lat, lon, port });
   }
   const walls = { white: [0xf6f4ee, 0xf2efe6, 0xfaf9f4], cream: [0xece2cc, 0xe6d9bd, 0xefe4cf, 0xe9dccb], granite: [0xa59d90, 0x9b958b, 0xaaa294, 0x8f8a82], block: [0xf2eee4, 0xe9e4d8, 0xf5f2ea] };
   const slate = [0x3b414b, 0x444b55, 0x4e555f, 0x383d44];
@@ -280,7 +292,8 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     else if (b.st === ST.HALL) { b.wall = Math.max(4.5, b.h * 0.75); b.roofH = Math.min(b.l * 0.28, 4); }
     else if (b.st === ST.CHURCH) { b.wall = Math.max(7, b.h * 0.6); b.roofH = Math.min(b.l * 0.55, 9); }
     else { b.wall = Math.max(2.8, Math.min(b.h - 1.6, b.h * 0.72)); b.roofH = Math.min(b.l * 0.55, Math.max(2.2, Math.min(6, b.h - b.wall + 1)), 6.5); if (nearQuay) b.wall = Math.max(b.wall, 6.5); }
-    b.villa = b.zone === 'baule' && b.st <= ST.TIMBER && b.w * b.l < 260 && b.h <= 13;
+    b.villa = (b.zone === 'baule' || b.seaside || (b.zone === 'pouliguen' && !b.port)) && b.st <= ST.TIMBER && b.w * b.l < 260 && b.h <= 13;
+    if (b.villa && b.st !== ST.GRANITE) b.col = new THREE.Color(pick([0xf7f3ea, 0xf3e3c3, 0xf0dcd2, 0xe2ebef, 0xfaf8f2, 0xece7cf, 0xf5e9d6], rand())); // pastel seaside villas
     if (b.villa) { b.roofH = Math.min(Math.max(b.l, b.w) * 0.42, 5.5); b.wall = Math.max(b.wall, 5.6); }
     b.roofCol = new THREE.Color(b.st === ST.HALL ? 0x5a5f66 : b.villa ? pick([0xa65a3e, 0x9a4f36, 0xb0654a, 0x444b55, 0x3b414b], rand()) : b.zone === 'baule' && rand() < 0.15 ? 0xa65a3e : pick(slate, rand()));
   }
@@ -389,6 +402,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const kA = T.classAt(mx + nx * 6, mz + nz * 6), kB = T.classAt(mx - nx * 6, mz - nz * 6);
     const jetty = s.lineLen > 60 && (sea(kA) || (nearTrehic && kA === 3)) && (sea(kB) || (nearTrehic && kB === 3));   // jetée : mer (ou estran rocheux au Tréhic) des deux côtés
     if (!jetty && !sea(kA) && !sea(kB) && s.n !== 'Q') continue;   // mur à l'intérieur des terres : ignoré
+    if (s.n !== 'Q') { const [la, lo] = T.toLL(mx, mz); if (!inPort(la, lo)) continue; }  // seaside pass: no seafront walls outside the ports (sand runs up to the dunes)
     const ign = s.a.h > 0 ? (s.a.h + s.b.h) / 2 : -1;
     let top = jetty ? Math.max(ign, SEA + 4) : Math.max(hA, hB) + 0.05;
     if (ign > 0 && !jetty) top = Math.min(Math.max(top, ign), Math.max(hA, hB) + 0.9);
@@ -432,7 +446,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   const sw = [], swCell = new Set(), huts = [], hutCell = new Set();
   const tSeawall = performance.now();
   for (let j = 2; j < CM.ny - 2; j++) for (let i = 2; i < CM.nx - 2; i++) {
-    const k = CD[j * CM.nx + i]; if (k !== 0 && k !== 7) continue;
+    const k = CD[j * CM.nx + i]; if (k !== 0 && k !== 7 && k !== 10) continue;
     const lon = CM.lonW + i * CM.step; if (lon < -2.455) continue;
     if (CD[(j + 1) * CM.nx + i] !== 2 && CD[(j - 1) * CM.nx + i] !== 2 && CD[j * CM.nx + i + 1] !== 2 && CD[j * CM.nx + i - 1] !== 2) continue;
     const lat = CM.latN - j * CM.step, [x, z] = T.toXZ(lat, lon);
@@ -442,17 +456,18 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     for (let a = 0; a < 12; a++) { const c = Math.cos(a * 0.5236), s2 = Math.sin(a * 0.5236), kk = T.classAt(x + c * 10, z + s2 * 10); if (kk === 2 || kk === 1) { vx += c; vz += s2; } else { vx -= c; vz -= s2; } }
     const L = Math.hypot(vx, vz); if (L < 1) continue; vx /= L; vz /= L;   // vers la plage
     const top = T.heightAt(x - vx * 4, z - vz * 4), bot = T.heightAt(x + vx * 5, z + vz * 5);
-    if (top - bot < 0.5 || T.distTo(x, z) < 3) continue;
+    const portWall = inPort(lat, lon);   // seaside pass: the seawall only stays in the ports, elsewhere sand runs up to the dunes
+    if ((portWall && top - bot < 0.5) || T.distTo(x, z) < 3) continue;
     swCell.add(ck);
     const tidy = inSeafrontStrip(T, x, z); // Bonne Source: seawall replaced by the tidy promenade + low wall (coast-seaview)
-    if (!tidy) sw.push({ x: x + vx * 1.5, z: z + vz * 1.5, ang: Math.atan2(vx, vz), L: 8, y0: bot - 0.6, top: top + 0.35, th: 1.0 });
+    if (!tidy && portWall) sw.push({ x: x + vx * 1.5, z: z + vz * 1.5, ang: Math.atan2(vx, vz), L: 8, y0: bot - 0.6, top: top + 0.35, th: 1.0 });
     // cabines de plage : rangées au pied de la digue, tous les ~180 m
     const hk = `${Math.floor(x / 180)},${Math.floor(z / 180)}`;
     if (!hutCell.has(hk) && hash(x * 0.01, z * 0.01) < 0.55) {
       hutCell.add(hk);
       const n = 5 + Math.floor(hash(x, z) * 6), ex = -vz, ez = vx, sc = pick([0x2f6fb0, 0x2f6fb0, 0xc23b32, 0x3f8f5a, 0xe0b52a], hash(z, x));
       for (let h = 0; h < n; h++) {
-        const px = x + vx * 6 + ex * (h - n / 2) * 2.6, pz = z + vz * 6 + ez * (h - n / 2) * 2.6;
+        const px = x + vx * 9 + ex * (h - n / 2) * 2.6, pz = z + vz * 9 + ez * (h - n / 2) * 2.6;
         if (T.classAt(px, pz) !== 2 || T.distTo(px, pz) < 6) continue;
         huts.push({ x: px, z: pz, y: T.heightAt(px, pz) - 0.1, ang: Math.atan2(vx, vz), col: new THREE.Color(sc) });
       }

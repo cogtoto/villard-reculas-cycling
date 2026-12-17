@@ -159,6 +159,13 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   const urban = urbanMask(track, terrain);
   const live = liveIndices(pts);
   const townIdx = [], countryIdx = [];
+  // seaside pass: sides of the road that open onto dunes / beach get sandy verges (never on the asphalt)
+  const sandy = { 1: new Uint8Array(n), '-1': new Uint8Array(n) };
+  if (terrain.assets?.seaside) for (let i = 0; i < n; i++) for (const s of [1, -1]) {
+    const [nx, nz] = normals[i], p = pts[i]; let c = 0;
+    for (const t of [8, 12, 17]) { const k = terrain.classAt(p.x + nx * s * t, p.z + nz * s * t); if (k === 10 || k === 2) c++; }
+    sandy[s][i] = c >= 2 ? 1 : 0;
+  }
   for (let i = 0; i < n - 1; i++) {
     if (pts[i].dup || pts[i + 1].dup) continue;
     const k = i * 2, tri = [k, k + 2, k + 1, k + 1, k + 2, k + 3];
@@ -176,10 +183,14 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
       color: TOWN_VERGE_COL, roughness: 1, side,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4
     });
-    for (const [a, b] of [[h + TOWN_VERGE, h], [-h, -h - TOWN_VERGE]]) {
-      const vg = ribbon(pts, cum, normals, a, b, ROAD_VERGE_LIFT, 0, 1, ROAD_TILE_M, townIdx);
-      const m = new THREE.Mesh(vg, vergeMat);
-      m.renderOrder = 2; m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
+    const sandMat = vergeMat.clone(); sandMat.color.setHex(0xdccb9c);
+    for (const [a, b, sg] of [[h + TOWN_VERGE, h, 1], [-h, -h - TOWN_VERGE, -1]]) {
+      const plain = [], sand = [];
+      for (let q = 0; q < townIdx.length; q += 6) { const i = townIdx[q] / 2; (sandy[sg][i] && sandy[sg][i + 1] ? sand : plain).push(...townIdx.slice(q, q + 6)); }
+      for (const [idx, mat] of [[plain, vergeMat], [sand, sandMat]]) { if (!idx.length) continue;
+        const vg = ribbon(pts, cum, normals, a, b, ROAD_VERGE_LIFT, 0, 1, ROAD_TILE_M, idx);
+        const m = new THREE.Mesh(vg, mat);
+        m.renderOrder = 2; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
     }
   }
   if (countryIdx.length) {
@@ -195,7 +206,8 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
       map, roughness: 1, side, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4
     });
-    const mats = [shMat(texDown), shMat(texUp)];
+    const texSand = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false, { meadow: [226, 210, 166], meadowDark: [206, 188, 146] });
+    const mats = [shMat(texDown), shMat(texUp), shMat(texSand)];
     for (const s of [1, -1]) {
       const inner = s * (h - SH_UNDER), outer = s * (h - SH_UNDER + SH_W);
       const sg = ribbon(pts, cum, normals, inner, outer, ROAD_VERGE_LIFT, 0, 1, ROAD_TILE_M, []);
@@ -204,14 +216,14 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
         const [nx, nz] = normals[i], p = pts[i];
         up[i] = terrain.heightAt(p.x + nx * s * 17, p.z + nz * s * 17) - p.y > 1.2 ? 1 : 0;
       }
-      const lists = [[], []];
+      const lists = [[], [], []];
       for (let i = 0; i < n - 1; i++) {
         if (pts[i].dup || pts[i + 1].dup) continue;
         if (urban[i] && urban[i + 1]) continue;
-        const k = i * 2; lists[up[i]].push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+        const k = i * 2; lists[!up[i] && sandy[s][i] ? 2 : up[i]].push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
       }
-      sg.setIndex([...lists[0], ...lists[1]]);
-      sg.clearGroups(); sg.addGroup(0, lists[0].length, 0); sg.addGroup(lists[0].length, lists[1].length, 1);
+      sg.setIndex([...lists[0], ...lists[1], ...lists[2]]);
+      sg.clearGroups(); sg.addGroup(0, lists[0].length, 0); sg.addGroup(lists[0].length, lists[1].length, 1); sg.addGroup(lists[0].length + lists[1].length, lists[2].length, 2);
       sg.computeVertexNormals();
       const mesh = new THREE.Mesh(sg, mats);
       mesh.renderOrder = 2; mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh);

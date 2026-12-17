@@ -1,3 +1,4 @@
+import { seasideRasters, addSeasideDecor, SEASIDE_TIME } from './coast-seaside.js';
 import { warpSeafront, addSeaviewVegetation, addSeaviewPromenade, seaGaze } from './coast-seaview.js';
 import { addPornichetHouse, extendTrackToPornichetHouse } from './pornichet-house.js';
 import * as THREE from 'three';
@@ -116,7 +117,7 @@ const ROUTES = {
     cullSigns: true,
     dem: { meta: '/coast-croisic.json', bin: '/coast-croisic-dem.bin' },
     preload: (meta) => preloadCoast(meta),
-    setupTerrain: (scene, track, dem, extra) => { warpSeafront(dem, extra); return buildCoastTerrain(scene, track, dem, extra); },
+    setupTerrain: (scene, track, dem, extra) => { warpSeafront(dem, extra); seasideRasters(dem, extra, track); return buildCoastTerrain(scene, track, dem, extra); },
     setupAtmosphere: (scene, renderer, sun, sunDir) => coastAtmosphere(scene, renderer, sun, sunDir),
     cameraFar: 6500,
     roadStyle: 'coast',
@@ -139,6 +140,8 @@ const ROUTES = {
       console.log('Trees:', JSON.stringify({ pines: veg.pines, shrubs: veg.shrubs }), 'instances');
       addSeaviewPromenade(scene, track, terrain);
       const seaview = addSeaviewVegetation(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(seaview.update);
+      const seaside = addSeasideDecor(scene, track, terrain, townDbg); (window._coastUpdaters = window._coastUpdaters || []).push(seaside.update);
+      if (localStorage.getItem('vv.debug') === '1') window._seaside = seaside.debug;
     },
     zoneColors: COAST_ZONE_COLORS
   }
@@ -993,6 +996,7 @@ function tick(forcedDt) {
   }
   
   if (seaMat) seaMat.uniforms.uTime.value = (typeof window._seaTimeFreeze === 'number') ? window._seaTimeFreeze : clock.elapsedTime; // debug hook for comparable screenshots
+  if (seaMat) SEASIDE_TIME.value = seaMat.uniforms.uTime.value; // waving flags (coast-seaside)
   if (window._coastUpdaters && (frameNo = (frameNo + 1) % 8) === 0) for (const f of window._coastUpdaters) f(camera);
   
   // Check HR staleness: show "--" after 5s, hide after 30s
