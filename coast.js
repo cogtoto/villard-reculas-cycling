@@ -201,13 +201,16 @@ export function buildCoastTerrain(scene, track, dem, assets) {
   rockTex.magFilter = rockTex.minFilter = THREE.LinearFilter; rockTex.needsUpdate = true;
   const [RX0, RZ0] = toXZ(RMm.latN + RMm.step / 2, RMm.lonW - RMm.step / 2), [RX1, RZ1] = toXZ(RMm.latN + RMm.step / 2 - RM.h * RMm.step, RMm.lonW - RMm.step / 2 + RM.w * RMm.step);
   const rockRect = new THREE.Vector4(RX0, RZ0, RX1 - RX0, RZ1 - RZ0);
+  const SM = assets.seaside?.maskTex ? assets.seaside : null;
+  if (SM) landMat.defines = { VV_SAND: 1 };   // v0.5.63 seaside look: blond sand + mottling
   landMat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: detail };
+    if (SM) { sh.uniforms.uSandMask = { value: SM.maskTex }; sh.uniforms.uSandRect = { value: new THREE.Vector4(...SM.maskRect) }; }
     sh.uniforms.uRock = { value: rockTex }; sh.uniforms.uRockRect = { value: rockRect }; sh.uniforms.uSea = { value: SEA };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vDW;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvDW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vDW; uniform sampler2D uDetail; uniform sampler2D uRock; uniform vec4 uRockRect; uniform float uSea;
+      varying vec3 vDW; uniform sampler2D uDetail; uniform sampler2D uRock; uniform vec4 uRockRect; uniform float uSea;${SM ? ' uniform sampler2D uSandMask; uniform vec4 uSandRect;' : ''}
       float gh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       vec2 gh2(vec2 p){ return vec2(gh(p), gh(p + 17.3)); }
       // cellules (diaclases) : x = F2-F1 (distance au joint), y = id de cellule
@@ -248,7 +251,25 @@ export function buildCoastTerrain(scene, track, dem, assets) {
           g *= 0.36 * vec3(1.0, 0.98, 0.95);   // albédo linéaire réaliste (granite ~0.08-0.12) : avant, 0.5 linéaire ≈ pierre presque blanche sous ACES
           diffuseColor.rgb = mix(diffuseColor.rgb, g, rk);
           rkFine = rk * fade;
-        }`)
+        }
+#ifdef VV_SAND
+        { vec2 suv = (vDW.xz - uSandRect.xy) / uSandRect.zw;
+          if (all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0)))) {
+            vec4 sm = texture2D(uSandMask, suv);
+            float sand = max(sm.r, sm.b) * (1.0 - rk);
+            if (sand > 0.01) {
+              float sNear = 1.0 - smoothstep(25.0, 260.0, camD);
+              // mockup sand texture: soft mottling (two scales) + fine grain, no stripes
+              float m1 = fb(vDW.xz * 0.085), m2 = fb(vDW.xz * 0.31 + 4.0);
+              float mot = (m1 - 0.5) * 0.13 + (m2 - 0.5) * 0.07;
+              float grain = gh(floor(vDW.xz * 7.0)) - 0.5;
+              vec3 blond = vec3(0.95, 0.86, 0.42) * (1.0 + mot) * (1.0 + grain * 0.07 * sNear);
+              blond = mix(blond, blond * vec3(0.84, 0.82, 0.72), sm.g);          // soft beige-yellow wet band
+              diffuseColor.rgb = mix(diffuseColor.rgb, blond, sand * 0.92);
+            }
+          }
+        }
+#endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (rkFine > 0.01) {
           float e = 0.35, h0 = rockH(vDW.xz), hx = rockH(vDW.xz + vec2(e, 0.0)), hz = rockH(vDW.xz + vec2(0.0, e));
@@ -423,7 +444,40 @@ export function coastAtmosphere(scene, renderer, sun, sunDir) {
   // brouillard d'altitude (installHeightFog) : near/far = bas/haut de la nappe -> voile léger au niveau de la mer
   scene.fog = new THREE.Fog(new THREE.Color(0xd6e9f8), -4000, 1300);
   renderer.toneMappingExposure = 1.15;
+  seasideSky(res);
   return res;
+}
+
+// v0.5.63 seaside look (Pornichet route only): mockup sky — blue zenith, pale hazy horizon, soft procedural clouds
+// drawn in the dome shader (no extra draw call); the cartoon cloud sprites are hidden on this route.
+function seasideSky(res) {
+  const dome = res?.dome; if (!dome) return;
+  const U = dome.material.uniforms;
+  U.uHorizon.value.set(0xd3e0e6); U.uMid.value.set(0x7fb0e0); U.uTop.value.set(0x3f78cc);
+  const fs = dome.material.fragmentShader;
+  dome.material.fragmentShader = fs.replace('void main() {', `float skHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float skNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(skHash(i),skHash(i+vec2(1,0)),f.x),mix(skHash(i+vec2(0,1)),skHash(i+vec2(1,1)),f.x),f.y);}
+      float skFbm(vec2 p){float s=0.0,a=0.5;for(int i=0;i<5;i++){s+=a*skNoise(p);p=p*2.03+vec2(1.7,9.2);a*=0.5;}return s;}
+      void main() {`)
+    .replace('gl_FragColor = vec4(c, 1.0);', `if (d.y > -0.01) {
+          // clouds on a projected sky plane, stretched toward the horizon
+          vec2 p = d.xz / (max(d.y, 0.0) + 0.42) * 0.95;
+          float warp = skFbm(p * 1.1 + 3.0);
+          float n = skFbm(p + warp * 0.8);
+          float band = smoothstep(-0.01, 0.035, d.y) * (1.0 - smoothstep(0.45, 0.75, d.y));
+          float cov = smoothstep(0.47, 0.62, n) * band;
+          float top = skFbm(p + warp * 0.8 + vec2(0.0, 0.25));
+          float shade = smoothstep(0.50, 0.64, top);
+          vec3 lit = vec3(1.0, 0.99, 0.97), dark = vec3(0.66, 0.71, 0.80);
+          vec3 cc = mix(dark, lit, 0.35 + 0.65 * shade);
+          cc = mix(cc, lit, smoothstep(0.66, 0.8, n) * 0.6);
+          cc = mix(uHorizon, cc, smoothstep(0.0, 0.06, d.y));
+          c = mix(c, cc, cov * 0.92);
+          c = mix(c, uHorizon, (1.0 - smoothstep(0.0, 0.05, d.y)) * 0.35);
+        }
+        gl_FragColor = vec4(c, 1.0);`);
+  dome.material.needsUpdate = true;
+  for (const c of res.clouds || []) c.visible = false;
 }
 
 // ---------- rochers de granite (estran rocheux IGN + pied de côte) ----------
@@ -549,6 +603,38 @@ export function addCoastBuildings(scene, track, terrain, maxDist = 220) {
   return { houses: houses.length, blocks: blocks.length };
 }
 
+
+// v0.5.63: maritime-pine bough card (mockup): branch with needle clusters, alpha cut-out
+function pineBoughTexture() {
+  let sd = 321; const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'), w = 256, h = 256;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = '#4a3422'; g.lineWidth = 3; g.beginPath(); g.moveTo(128, 256); g.quadraticCurveTo(120, 160, 128, 60); g.stroke();
+  const tuft = (cx, cy, rx, ry) => {
+    for (let k = 0; k < 150; k++) {
+      const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
+      const px = cx + Math.cos(a) * rx * rr, py = cy + Math.sin(a) * ry * rr;
+      const dir = -Math.PI / 2 + (rnd() - 0.5) * 2.2 + (px - cx) / rx * 0.8;
+      const l = 7 + rnd() * 9, tone = rnd();
+      g.strokeStyle = tone < 0.35 ? '#1f4524' : tone < 0.7 ? '#2f6331' : tone < 0.9 ? '#4f7d39' : '#72964a';
+      g.lineWidth = 1.7; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(dir) * l, py + Math.sin(dir) * l); g.stroke();
+    }
+  };
+  tuft(128, 70, 62, 58); tuft(78, 120, 52, 44); tuft(180, 118, 52, 44); tuft(100, 175, 40, 36); tuft(158, 172, 40, 36); tuft(128, 125, 50, 50);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+// umbrella crown: 4 horizontal-ish bough cards radiating from the trunk top + 2 tilted ones (12 triangles)
+function pineCrownCards() {
+  const parts = [];
+  const card = () => { const g = new THREE.PlaneGeometry(1.0, 1.0); g.translate(0, 0.5, 0); g.rotateX(-Math.PI / 2 + 0.18); return g; };
+  for (let k = 0; k < 4; k++) { const g = card(); g.rotateY(k * Math.PI / 2 + 0.3); g.translate(0, 0.25 + (k % 2) * 0.12, 0); parts.push(g); }
+  for (let k = 0; k < 2; k++) { const g = new THREE.PlaneGeometry(0.8, 0.8); g.rotateY(k * Math.PI / 2 + 0.8); g.translate(0, 0.75, 0); parts.push(g); }
+  let n = 0; const P = [], U = [], I = [];
+  for (const g of parts) { const gg = g.index ? g.toNonIndexed() : g, p = gg.attributes.position, u = gg.attributes.uv; for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); U.push(u.getX(i), u.getY(i)); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.computeVertexNormals();
+  return geo;
+}
+
 // ---------- pins maritimes (bois IGN) + tamaris/arbustes (haies) ----------
 export function addCoastVegetation(scene, track, terrain, max = 4500) {
   const pines = [], shrubs = [];
@@ -576,19 +662,20 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
     }
     console.log('PHASE veg-ign-wood', (performance.now() - t0).toFixed(0) + 'ms', 'scanned', scanned, 'pines', pines.length); }
   const trunk = new THREE.CylinderGeometry(0.18, 0.3, 1, 4, 1, true); trunk.translate(0, 0.5, 0);
-  const crown = new THREE.IcosahedronGeometry(1, 0); crown.scale(1, 0.42, 1);   // pin parasol : houppier plat
+  const crown = pineCrownCards();   // v0.5.63: pin parasol en cartes d'aiguilles découpées (alpha), plus de boule
   const bush = new THREE.IcosahedronGeometry(1, 0); bush.translate(0, 0.6, 0);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 1 });
   const leafMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
+  const crownMat = new THREE.MeshStandardMaterial({ map: pineBoughTexture(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95 });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
   pines.forEach((p) => { p.h = 8 + rand() * 6; p.tx = (rand() - 0.5) * 0.12; p.tz = (rand() - 0.5) * 0.12; p.r = rand() * 6; p.c = (rand() - 0.5) * 0.08; });
   const vegT = instChunks(scene, trunk, trunkMat, pines, (im, i, p) => {
     q.setFromEuler(e.set(p.tx, 0, p.tz));
     im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.2, p.z), q, new THREE.Vector3(p.s, p.h * p.s, p.s)));
   });
-  const vegC = instChunks(scene, crown, leafMat, pines, (im, i, p) => {
+  const vegC = instChunks(scene, crown, crownMat, pines, (im, i, p) => {
     q.setFromEuler(e.set(0, p.r, 0));
-    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y + p.h * p.s, p.z), q, new THREE.Vector3(4.2 * p.s, 3 * p.s, 3.8 * p.s)));
+    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y + (p.h - 1.6) * p.s, p.z), q, new THREE.Vector3(4.4 * p.s, 3.4 * p.s, 4.4 * p.s)));
     im.setColorAt(i, c.setHex(0x2f5a2a).offsetHSL(0, 0, p.c));
   });
   const vegB = instChunks(scene, bush, leafMat, shrubs, (im, i, p) => {

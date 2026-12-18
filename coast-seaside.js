@@ -181,7 +181,37 @@ export function seasideRasters(dem, assets, track) {
     assets.color.image = cv; assets.color.needsUpdate = true;
   }
 
-  assets.seaside = { bd, verge, tide, DUNE, HEATH, pix, stats: { tide: nTide, dune: nDune, heath: nHeath } };
+  // v0.5.63: sand mask for the terrain shader (R = blond sand, G = wet band, B = heath sand), built from the
+  // recoloured classes at class resolution (~5.6 m/px), so the detail comes from the shader, not the map.
+  const mask = new Uint8Array(N * 4);
+  for (let k = 0; k < N; k++) {
+    const c = cls[k], q = k * 4; let s = 0, wet = 0, hs = 0;
+    if (tide[k]) { s = 255; wet = 200; }
+    else if (c === 2) { s = 255; wet = Math.round(255 * Math.max(0, Math.min(1, (11 - bd[k]) / 9))); }
+    else if (c === DUNE) s = 255;
+    else if (c === HEATH) { const i = k % nx, j = (k / nx) | 0, X = i * ax, Y = j * ay, n = fbm(X / 6, Y / 6), m = vnoise(X / 1.5, Y / 1.5 + 50);
+      hs = (n > 0.56 || m > 0.86) ? 0 : 255; }
+    else if (verge[k] && c !== 1 && c !== 8) s = 150;
+    mask[q] = s; mask[q + 1] = wet; mask[q + 2] = hs; mask[q + 3] = 255;
+  }
+  const [mx0, mz0] = toXZ(CM.latN + CM.step / 2, CM.lonW - CM.step / 2), [mx1, mz1] = toXZ(CM.latN + CM.step / 2 - ny * CM.step, CM.lonW - CM.step / 2 + nx * CM.step);
+  const maskTex = new THREE.DataTexture(mask, nx, ny, THREE.RGBAFormat, THREE.UnsignedByteType);
+  maskTex.magFilter = maskTex.minFilter = THREE.LinearFilter; maskTex.needsUpdate = true;
+  const maskRect = [mx0, mz0, mx1 - mx0, mz1 - mz0];
+  // v0.5.63: pale luminous blond-yellow sand (mockup iteration 5): lift the painted sand toward #F7E7A8 tones
+  { const img = assets.color.image, W = img.width, H = img.height, g = img.getContext('2d', { willReadFrequently: true }), id = g.getImageData(0, 0, W, H), px = id.data;
+    const C = M.color, sx = (C.lonE - C.lonW) / W, sy = (C.latN - C.latS) / H;
+    for (let j = 0; j < H; j++) { const lat = C.latN - (j + 0.5) * sy, cj = Math.round((CM.latN - lat) / CM.step); if (cj < 0 || cj >= ny) continue;
+      for (let i = 0; i < W; i++) {
+        const lon = C.lonW + (i + 0.5) * sx, ci = Math.round((lon - CM.lonW) / CM.step); if (ci < 0 || ci >= nx) continue;
+        const k = cj * nx + ci, q = (j * W + i) * 4, a = Math.max(mask[k * 4], mask[k * 4 + 2]) / 255 * 0.9; if (a <= 0) continue;
+        const wet = mask[k * 4 + 1] / 255;
+        const tr = 250 - wet * 22, tg = 236 - wet * 22, tb = 184 - wet * 14;   // dry blond / soft beige-yellow wet band
+        px[q] += (tr - px[q]) * a; px[q + 1] += (tg - px[q + 1]) * a; px[q + 2] += (tb - px[q + 2]) * a;
+      } }
+    g.putImageData(id, 0, 0); assets.color.needsUpdate = true; }
+
+  assets.seaside = { bd, verge, tide, DUNE, HEATH, pix, maskTex, maskRect, stats: { tide: nTide, dune: nDune, heath: nHeath } };
   console.log('Seaside rasters', (performance.now() - t0).toFixed(0) + 'ms', 'tide px', nTide, 'dune px', nDune, 'heath px', nHeath);
   return assets.seaside;
 }
@@ -368,7 +398,7 @@ export function addSeasideDecor(scene, track, T, town) {
 
   // ---- meshes
   const sandMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const moundGeo = colorGeo(new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z, o) => o.setRGB(0.80, 0.71, 0.52).lerp(new THREE.Color(0.95, 0.88, 0.70), Math.min(1, Math.max(0, (y - 0.35) / 0.5)) * 0.8));
+  const moundGeo = colorGeo(new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z, o) => o.setRGB(0.86, 0.78, 0.46).lerp(new THREE.Color(0.97, 0.90, 0.58), Math.min(1, Math.max(0, (y - 0.35) / 0.5)) * 0.8));
   { const P = moundGeo.attributes.position; for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i), y = P.getY(i); const w = 1 + (hash01(Math.round(x * 9), Math.round(z * 9)) - 0.5) * 0.18 * y; P.setXYZ(i, x * w, y * (0.85 + 0.3 * hash01(Math.round(z * 7), Math.round(x * 7))), z * w); } moundGeo.computeVertexNormals(); }
   chunks(scene, moundGeo, sandMat, mounds, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ang), new THREE.Vector3(it.len / 2, it.h, it.wid / 2)); im.setMatrixAt(i, m); im.setColorAt(i, c.setRGB(0.96 + it.tone * 0.06, 0.97 + it.tone * 0.03, 0.95)); }, 1100, 'veg', list, 800);
   const tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
