@@ -258,7 +258,7 @@ export function createRider(opts = {}) {
   {
     const ax = new THREE.Vector3(0, SH.y - HIP.y, SH.z - HIP.z), len = ax.length(); ax.normalize();
     const perp = new THREE.Vector3(0, ax.z, -ax.y); // up/back normal of the torso axis
-    const rings = [[0.0, 0.104, 0.095], [0.16, 0.09, 0.088], [0.36, 0.086, 0.09], [0.58, 0.118, 0.1], [0.78, 0.152, 0.098], [0.92, 0.16, 0.085], [1.0, 0.13, 0.07]]; // w = lateral half-width (slimmed from behind), d = depth (profile unchanged)
+    const rings = [[0.0, 0.108, 0.095], [0.16, 0.112, 0.088], [0.36, 0.118, 0.09], [0.58, 0.132, 0.1], [0.78, 0.152, 0.098], [0.92, 0.16, 0.085], [1.0, 0.13, 0.07]]; // w = lateral half-width (v0.5.64: fuller belly, no pinched waist from behind), d = depth (profile unchanged)
     const N = 14, pos = [], idx = [];
     for (const [t, w, d] of rings) {
       const c = new THREE.Vector3().copy(HIP).addScaledVector(ax, t * len);
