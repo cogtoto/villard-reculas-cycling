@@ -1,4 +1,4 @@
-// Small peloton (v0.5.58): up to 2 bot riders who share the player's physics, ride an endurance
+// Small peloton (v0.5.58; breakaway / dropped gaps v0.5.64): up to 2 bot riders who share the player's physics, ride an endurance
 // pace, stay together with the player (elastic group), take turns on the front and give a draft.
 // Own code. Bots reuse the manga rider model (rider.js) with their own jersey colours.
 import * as THREE from 'three';
@@ -62,6 +62,18 @@ const CAM_CORRIDOR_BACK = 9, CORRIDOR_SIN = 0.2; // a bot up to 9 m behind, with
 const START_HOLD = 10, RELAY_HOLD = 14; // s during which the player cannot retake a place a bot is taking
 const PASS_LEAD = 1.5; // the player is ahead of a bot by this much (m) before he takes the place on the line
 const KP = 16, KV = 55; // elastic: W per metre off the slot, W per m/s off the slot speed
+// Breakaway / dropped (v0.5.64): the group is anchored at an offset `gap` from the player (m, + = group ahead).
+// The anchor rides the group's own pace speed, so a player above / below the group's power opens a gap,
+// held at most GAP_MAX for GAP_HOLD s, then the group bridges back into his draft / eases off to wait for him.
+export const ELASTIC = {
+  GAP_SOFT: 8,     // m: inside this the group stays together (normal elastic group)
+  GAP_MAX: 50,     // m: farthest the group trails / leads
+  GAP_HOLD: 30,    // s: time held at the max gap before regrouping
+  PULL_IN: 0.35,   // m/s: in the together state the anchor eases back to 0 at this rate
+  REGROUP_V: 1.6,  // m/s: closing speed when bridging back / waiting
+  COOLDOWN: 25,    // s after a regroup before a new split can start
+  EASE_T: 5,       // s: the gap has been shrinking this long before the max -> regroup early
+};
 
 function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
@@ -74,6 +86,8 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
   let order = [];
   let pace = settings.pace;
   const player = { u: 0, v: 0, lat: 0, red: 0, saving: 0, gradeEq: 0 };
+  // elastic group state: 'together' | 'trail' (player attacked) | 'ahead' (player dropped) | 'regroup'
+  const group = { state: 'together', gap: 0, rate: 0, v: 0, holdT: 0, cool: 0, from: '' };
 
   for (let i = 0; i < settings.count; i++) {
     const m = createRider({ colors: LOOKS[i].colors });
@@ -96,6 +110,7 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
     relayT = 0; relayDur = relayLen(); playerFrontT = 0;
     holdT = START_HOLD; // the bots roll off first; the player can take the front after a few seconds
     for (const b of bots) b.w = 0.7 * getFtp() * 0.9;
+    group.state = 'together'; group.gap = 0; group.rate = 0; group.v = 0; group.holdT = 0; group.cool = 0; group.from = '';
   }
 
   function reset(trackIn, playerD, isLoop = true) {
@@ -104,9 +119,9 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
     place(playerD);
   }
 
-  function slotOf(id) { // longitudinal slot relative to the player (metres)
+  function slotOf(id) { // longitudinal slot relative to the player (metres), shifted by the group's gap
     const pi = order.indexOf('P'), k = order.indexOf(id);
-    return (pi - k) * SPACING;
+    return (pi - k) * SPACING + group.gap;
   }
   function wheelAhead(u, lat, self) { // nearest rider ahead on (about) the same line: gap and lateral offset
     let best = null;
@@ -126,6 +141,41 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
     return f * ftp;
   }
 
+  // natural speed of the group at its pace (front rider's power, the others drafting: ~15 % less drag on average)
+  const GROUP_BIKE = { ...BIKE, cda: BIKE.cda * 0.85 };
+  function updateGroup(dt, playerV, s) {
+    const E = ELASTIC;
+    if (launch > 0 || playerV < 0.3) { // rolling off together / player stopped: the group waits on him
+      group.v = playerV; group.rate = 0;
+      return;
+    }
+    group.v = stepSpeed(group.v || playerV, pacePower(s.gradePct), s.gradePct, dt, s.pos.y, GROUP_BIKE);
+    group.cool = Math.max(0, group.cool - dt);
+    let rate = group.v - playerV; // m/s the group gains on the player at its own pace
+    const g = group.gap;
+    if (group.state === 'together') {
+      if (group.cool > 0) rate = 0; // just regrouped: stick together for a while
+      rate -= Math.sign(g) * Math.min(Math.abs(g) / dt, E.PULL_IN); // elastic pull towards 0
+      if (g < -E.GAP_SOFT) { group.state = 'trail'; group.holdT = 0; }
+      else if (g > E.GAP_SOFT) { group.state = 'ahead'; group.holdT = 0; }
+    } else if (group.state === 'trail' || group.state === 'ahead') {
+      const sgn = group.state === 'ahead' ? 1 : -1;
+      if (sgn * g >= E.GAP_MAX - 0.5) group.holdT += dt;
+      if (sgn * (g + rate * dt) > E.GAP_MAX) rate = (sgn * E.GAP_MAX - g) / dt;   // hold at the max gap
+      group.easeT = sgn * rate < 0 ? (group.easeT || 0) + dt : 0; // the player stopped widening the gap (eased up / dug in)
+      if (group.holdT >= E.GAP_HOLD || group.easeT > E.EASE_T) { group.from = group.state; group.state = 'regroup'; group.easeT = 0; }
+      else if (sgn * g < 2 && sgn * rate <= 0) { group.state = 'together'; group.holdT = 0; } // player eased up / caught back early
+    }
+    if (group.state === 'regroup') {
+      const sgn = Math.sign(g) || 1;
+      rate = -sgn * Math.min(E.REGROUP_V, 0.2 + 0.12 * Math.abs(g), Math.abs(g) / dt); // eases in over the last ~12 m: no overshoot
+      if (sgn > 0) rate = Math.max(rate, -playerV); // waiting: the group never rides backwards
+      if (Math.abs(g + rate * dt) < 0.5) { group.state = 'together'; group.from = ''; group.holdT = 0; group.cool = E.COOLDOWN; rate = -g / dt; }
+    }
+    group.rate = rate;
+    group.gap = g + rate * dt;
+  }
+
   /**
    * Advance the group. playerD: player's distance along the track (wraps on loops),
    * playerV: speed (m/s), live: ride running (false = intro / paused: everyone waits).
@@ -143,6 +193,11 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
     if (live) launch = Math.max(0, launch - dt / 12);
     if (!bots.length) { player.red = player.saving = player.gradeEq = 0; return; }
 
+    // --- elastic group anchor: rides the group's pace speed; opens / holds / closes the gap to the player ---
+    if (live) updateGroup(dt, playerV, sampleTrack(track, playerD));
+    else { group.rate = 0; group.v = playerV; }
+    if (group.state === 'trail' || (group.state === 'regroup' && group.from === 'trail')) { const pi = order.indexOf('P'); if (pi > 0) { order.splice(pi, 1); order.unshift('P'); } }
+    if (group.state === 'ahead' || (group.state === 'regroup' && group.from === 'ahead')) { const pi = order.indexOf('P'); if (pi !== order.length - 1) { order.splice(pi, 1); order.push('P'); } }
     // --- line order: the player can go to the front any time, bots slot in behind ---
     for (;;) {
       const pi = order.indexOf('P');
@@ -156,7 +211,8 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       holdT -= dt;
       relayT += dt;
       const pi = order.indexOf('P');
-      if (pi === 0) playerFrontT += dt; else playerFrontT = 0;
+      if (pi === 0 && group.state === 'together') playerFrontT += dt; else playerFrontT = 0;
+      if (group.state !== 'together') relayT = Math.min(relayT, relayDur - 5); // no relays while split
       if (relayT > relayDur) {
         relayT = 0; relayDur = relayLen();
         if (order[0] !== 'P') { order.push(order.shift()); } // the bot on the front pulls off and drops to the back of the line
@@ -173,7 +229,8 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
 
     // --- bots ---
     const ftp = getFtp();
-    const maxW = ftp * 1.15, head = order[0];
+    const maxW = ftp * (group.state === 'regroup' && group.from === 'trail' ? 1.6 : 1.15), head = order[0];
+    const vRef = Math.max(0, playerV + group.rate); // speed of the group's anchor
     for (const b of bots) {
       const s = sampleTrack(track, ((b.u % L()) + L()) % L());
       const wa = wheelAhead(b.u, b.lat, b);
@@ -181,22 +238,23 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
       const bike = b.red ? { ...BIKE, cda: BIKE.cda * (1 - b.red) } : BIKE;
       let target = 0;
       if (live) {
-        const slotU = player.u + slotOf(b.i), e = slotU - b.u, ev = playerV - b.v;
+        const slotU = player.u + slotOf(b.i), e = slotU - b.u, ev = vRef - b.v;
         // base power: the bot on the front rides its pace; the others match the speed of the line
         let base;
         if (head === b.i) base = pacePower(s.gradePct);
-        else { const vr = Math.max(playerV, 0.5); base = resistance(vr, s.gradePct, s.pos.y, bike) * vr / BIKE.drivetrain; }
+        else { const vr = Math.max(vRef, 0.5); base = resistance(vr, s.gradePct, s.pos.y, bike) * vr / BIKE.drivetrain; }
         target = base + KP * Math.max(-12, Math.min(12, e)) + KV * Math.max(-3, Math.min(3, ev));
         target = Math.max(0, Math.min(maxW, target));
-        if (playerV < 0.3 && Math.abs(e) < 3) target = 0; // the player stopped: wait
+        if (vRef < 0.3 && Math.abs(e) < 3) target = 0; // the player stopped: wait
       }
       b.w += Math.max(-W_RATE * dt, Math.min(W_RATE * dt, target - b.w));
       if (!live) b.w = 0;
       b.v = live ? stepSpeed(b.v, b.w, s.gradePct, dt, s.pos.y, bike) : 0;
-      if (live && launch > 0) b.v += (playerV - b.v) * launch * Math.min(1, dt * 2); // start together, then the slot control takes over
-      if (live && b.v < playerV) { const eb = player.u + slotOf(b.i) - b.u; if (eb > 1) b.v += Math.min(playerV - b.v, Math.min(0.8, 0.2 * eb) * dt); } // dropped behind its slot (e.g. descent): close up gradually
+      if (live && launch > 0) b.v += (vRef - b.v) * launch * Math.min(1, dt * 2); // start together, then the slot control takes over
+      if (live && b.v < vRef) { const eb = player.u + slotOf(b.i) - b.u; if (eb > 1) b.v += Math.min(vRef - b.v, Math.min(0.8, 0.2 * eb) * dt); } // dropped behind its slot (e.g. descent): close up gradually
       // too far ahead of its slot on a descent: brake like a real rider
-      if (live) { const e = player.u + slotOf(b.i) - b.u; if (e < -2 && b.v > playerV + 0.4) b.v = Math.max(playerV + 0.4, b.v - 2.5 * dt); }
+      if (live) { const e = player.u + slotOf(b.i) - b.u; if (e < -2 && b.v > vRef + 0.4) b.v = Math.max(vRef + 0.4, b.v - 2.5 * dt);
+        if ((group.cool > 0 || group.state === 'regroup') && e < -0.5 && b.v > vRef - 0.6) b.v = Math.max(vRef - Math.min(0.6, 0.3 * -e), b.v - 2.5 * dt); } // bridged back: settle into the slot, don't overshoot
       if (!loop) b.u = Math.min(b.u + b.v * dt, L()); else b.u += b.v * dt;
 
       // lateral line: almost on the wheel ahead of the player, echelon behind him; move out to pass
@@ -249,6 +307,7 @@ export function createPeloton({ scene, sampleTrack, groundAt, getFtp, settings }
   return {
     reset, update, render, setPace, dispose, player,
     get bots() { return bots; },
+    get group() { return { ...group }; },
     get order() { return order.map((x) => (x === 'P' ? 'you' : bots[x].name)); },
   };
 }
