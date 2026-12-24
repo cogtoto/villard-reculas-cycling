@@ -1,5 +1,6 @@
 // BLE Heart Rate sensor — standard HR Service 0x180D
 import { BleClient, ScanMode } from '@capacitor-community/bluetooth-le';
+import { addScanListener, removeScanListener, hasService, withGattLock, sleep } from './ble-scan.js';
 
 export const HR_SERVICE = '0000180d-0000-1000-8000-00805f9b34fb';
 export const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';
@@ -8,11 +9,41 @@ export const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';
 // filter on that service UUID. optionalServices is for the Web Bluetooth picker.
 export const HR_SCAN_OPTIONS = {
   optionalServices: [HR_SERVICE],
-  allowDuplicates: false,
+  // Duplicates on: the name often arrives only in a later scan-response packet.
+  allowDuplicates: true,
   scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
 };
 
-export const HR_SCAN_DURATION_MS = 20000;
+export const HR_SCAN_DURATION_MS = 30000;
+export const HR_DEFAULT_LABEL = 'Heart-rate sensor';
+export const HR_STORAGE_KEY = 'vv.hrDevice';
+
+/** Parse the saved HR device: JSON {deviceId,name} or a legacy plain name string. */
+export function parseSavedHrDevice(raw) {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw);
+    if (o && typeof o === 'object' && o.deviceId) return { deviceId: String(o.deviceId), name: String(o.name || '') };
+  } catch { /* legacy plain string */ }
+  return { deviceId: null, name: String(raw) };
+}
+
+export function serializeHrDevice(dev) {
+  return JSON.stringify({ deviceId: dev.deviceId, name: dev.name || '' });
+}
+
+/**
+ * Turn a scan result into a candidate HR device, or null.
+ * Accepts named devices and unnamed ones that advertise 0x180D.
+ */
+export function hrCandidateFromScan(result) {
+  const dev = result?.device;
+  if (!dev?.deviceId) return null;
+  const name = (result.localName && String(result.localName).trim()) || displayName(dev);
+  if (name) return { deviceId: dev.deviceId, name };
+  if (hasService(result.uuids, '180d')) return { deviceId: dev.deviceId, name: HR_DEFAULT_LABEL };
+  return null;
+}
 
 /**
  * Normalize a notification payload to a DataView that respects byteOffset.
@@ -213,6 +244,9 @@ export async function checkHrPrerequisites() {
   }
 }
 
+const CONNECT_TIMEOUT_MS = 10000;
+const RETRY_BACKOFF_MS = [500, 1000, 2000];
+
 export function createHrSensor({ onData, onLog = () => {}, onDisconnect = () => {} }) {
   let deviceId = null;
   let lastBpm = 0;
@@ -238,76 +272,95 @@ export function createHrSensor({ onData, onLog = () => {}, onDisconnect = () => 
 
   async function startScan(onDevice) {
     await checkHrPrerequisites();
-    try { await BleClient.stopLEScan(); } catch { /* no active scan */ }
     scanning = true;
+    const seen = new Map(); // deviceId -> last reported name
     onLog('[HR] Scanning for nearby devices (no service filter)…');
-    await BleClient.requestLEScan(HR_SCAN_OPTIONS, (result) => {
-      const dev = result?.device;
-      if (isNamedDevice(dev)) onDevice?.(dev);
+    await addScanListener('hr', HR_SCAN_OPTIONS, (result) => {
+      const cand = hrCandidateFromScan(result);
+      if (!cand) return;
+      const key = deviceKey(cand);
+      const prev = seen.get(key);
+      // Report new devices, and upgrade the generic label once a real name arrives.
+      if (prev === cand.name) return;
+      if (prev && prev !== HR_DEFAULT_LABEL && cand.name === HR_DEFAULT_LABEL) return;
+      seen.set(key, cand.name);
+      onDevice?.(cand);
     });
   }
 
   async function stopScan() {
     scanning = false;
-    try { await BleClient.stopLEScan(); } catch { /* already stopped */ }
+    try { await removeScanListener('hr'); } catch { /* already stopped */ }
+  }
+
+  async function connectOnce(id) {
+    let timer;
+    const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Connection timed out')), CONNECT_TIMEOUT_MS + 1000); });
+    try {
+      await Promise.race([
+        BleClient.connect(id, () => { deviceId = null; onDisconnect(); }, { timeout: CONNECT_TIMEOUT_MS }),
+        timeout,
+      ]);
+    } finally { clearTimeout(timer); }
   }
 
   async function connectTo(id, name) {
     await stopScan();
+    await sleep(300); // let the stack settle after stopping the scan (MIUI/Qualcomm)
     const t0 = Date.now();
     await checkHrPrerequisites();
     deviceName = name || id;
-    onLog(`[HR] Connecting to ${deviceName}…`);
-    await BleClient.connect(id, () => {
-      deviceId = null;
-      onDisconnect();
-    });
-    onLog(`[HR] Connected in ${Date.now() - t0}ms. Discovering services…`);
-
-    let svcs = [];
-    let attempt = 0;
-    const maxAttempts = 20;
-    const delayMs = 500;
-
-    while (attempt < maxAttempts) {
-      try {
-        const services = await BleClient.getServices(id);
-        svcs = services.map((s) => String(s.uuid).toLowerCase());
-        if (svcs.includes(HR_SERVICE)) {
-          onLog(`[HR] Discovery complete (attempt ${attempt + 1})`);
-          break;
+    return withGattLock(async () => {
+      let lastErr = null;
+      for (let i = 0; i <= RETRY_BACKOFF_MS.length; i++) {
+        if (i > 0) {
+          onLog(`[HR] Retry ${i}/${RETRY_BACKOFF_MS.length} in ${RETRY_BACKOFF_MS[i - 1]}ms (${lastErr?.message || lastErr})`);
+          try { await BleClient.disconnect(id); } catch { /* best effort */ }
+          await sleep(RETRY_BACKOFF_MS[i - 1]);
         }
-      } catch (e) {
-        onLog(`[HR] getServices attempt ${attempt + 1} error: ${e.message}`);
+        try {
+          onLog(`[HR] Connecting to ${deviceName}…`);
+          await connectOnce(id);
+          lastErr = null;
+          break;
+        } catch (e) { lastErr = e; }
       }
-      attempt++;
-      if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (lastErr) throw lastErr;
+      onLog(`[HR] Connected in ${Date.now() - t0}ms. Discovering services…`);
+
+      let svcs = [];
+      for (let attempt = 0; attempt < 20; attempt++) {
+        try {
+          const services = await BleClient.getServices(id);
+          svcs = services.map((s) => String(s.uuid).toLowerCase());
+          if (svcs.includes(HR_SERVICE)) {
+            onLog(`[HR] Discovery complete (attempt ${attempt + 1})`);
+            break;
+          }
+        } catch (e) {
+          onLog(`[HR] getServices attempt ${attempt + 1} error: ${e.message}`);
+        }
+        await sleep(500);
       }
-    }
 
-    if (!svcs.includes(HR_SERVICE)) {
-      try { await BleClient.disconnect(id); } catch { /* ignore */ }
-      throw new Error('HR service not found after 10s');
-    }
+      if (!svcs.includes(HR_SERVICE)) {
+        try { await BleClient.disconnect(id); } catch { /* ignore */ }
+        throw new Error('HR service not found after 10s');
+      }
 
-    deviceId = id;
-    onLog('[HR] Starting notifications…');
-    await BleClient.startNotifications(
-      deviceId,
-      HR_SERVICE,
-      HR_MEASUREMENT,
-      (value) => {
+      deviceId = id;
+      onLog('[HR] Starting notifications…');
+      await BleClient.startNotifications(deviceId, HR_SERVICE, HR_MEASUREMENT, (value) => {
         const hr = parseHrMeasurement(toHrDataView(value));
         if (hr) {
           lastBpm = hr.bpm;
           onData({ bpm: hr.bpm, contactDetected: hr.contactDetected });
         }
-      }
-    );
+      });
 
-    onLog(`[HR] ${deviceName} ready`);
-    return { name: deviceName };
+      onLog(`[HR] ${deviceName} ready`);
+      return { name: deviceName, deviceId: id };
+    });
   }
 
   async function disconnect() {

@@ -798,7 +798,7 @@ export function createArrival({ home, camera, groundAt, duration = 7, onDone, ke
   const times = [0].concat(AK.map((k) => k[0] * duration / 7));
   const ov = document.createElement('div');
   ov.id = 'home-arrival';
-  ov.innerHTML = '<div class="ha-title">Welcome home</div><div class="ha-sub">' + (home.arrivalSub || 'La Mare-Girouette · Le Beuron') + '</div><div class="ha-skip">Click or press any key for your ride summary ▸</div>';
+  ov.innerHTML = '<div class="ha-title">' + (home.arrivalTitle || 'Welcome home') + '</div><div class="ha-sub">' + (home.arrivalSub || 'La Mare-Girouette · Le Beuron') + '</div><div class="ha-skip">Click or press any key for your ride summary ▸</div>';
   const st = document.createElement('style');
   st.textContent = `#home-arrival{position:fixed;inset:0;z-index:50;pointer-events:none;font-family:system-ui,sans-serif;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.45)}
 #home-arrival .ha-title{position:absolute;left:6vw;bottom:16vh;font-size:clamp(28px,4.4vw,64px);font-weight:800;opacity:0;transition:opacity .8s}

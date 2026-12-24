@@ -55,7 +55,7 @@ export function mountPairingUi(sensors) {
   const src = document.getElementById('source');
   if (!src) return { update() {} };
   const line = document.createElement('div');
-  line.innerHTML = 'Link: <strong id="link-status">—</strong> <button id="pair-btn" type="button">Pair phone</button>';
+  line.innerHTML = 'Link: <strong id="link-status">—</strong> <button id="pair-btn" type="button">Pair</button>';
   src.parentElement.after(line);
   const css = document.createElement('style');
   css.textContent = `
@@ -76,7 +76,7 @@ export function mountPairingUi(sensors) {
   let panel = null, status = { state: 'off', companions: 0, message: '', ...(sensors.linkStatus ? sensors.linkStatus() : {}) };
   const statusText = () => {
     const m = linkMode();
-    if (m === 'local') return status.state === 'online' ? 'PC server' : 'PC server (offline)';
+    if (m === 'local') return status.state === 'online' ? 'PC online' : 'PC offline';
     if (!pairCode()) return 'relay · no code';
     const base = 'relay ' + formatCode(pairCode());
     if (status.state === 'error') return base + ' · ' + (status.message || 'error');

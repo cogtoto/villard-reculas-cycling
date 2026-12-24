@@ -13,6 +13,7 @@ import { setupSky, addClouds, buildRoad } from './decor.js';
 import { buildCoastRoad } from './coast-road.js';
 import { addChalets } from './chalets.js';
 import { addFinishChalet } from './finish-chalet.js';
+import { addVillardArrivalPolish } from './villard-arrival.js';
 import { createRider } from './rider.js';
 import { createPeloton, loadPelotonSettings, savePelotonSettings } from './peloton.js';
 import { BIKE } from './physics.js';
@@ -28,6 +29,10 @@ import { addMareGirouette, createIntro, createArrival, homeFinishDistance } from
 import { extendTrackAlongCheminDuLys, addCheminDuLysLane, roadTrackFor } from './normandy-chemin-lys.js';
 import { planNormandyForest, installForestMask, addNormandyForest } from './normandy-forest.js';
 import { addGraniteCoast } from './coast-rocks.js';
+import { addReefsAndBoulders } from './coast-reefs.js';
+import { pullRoadToSea } from './coast-corniche.js';
+import { addOffshoreLandmarks } from './coast-landmarks.js';
+import { createCoastAerial } from './coast-aerial.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
 import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
@@ -72,6 +77,7 @@ const ROUTES = {
       const finishChalet = addFinishChalet(scene, track, terrain);
       window._finishChalet = finishChalet;
       console.log('Finish chalet:', finishChalet);
+      addVillardArrivalPolish(scene, track, terrain, finishChalet);
 
       console.log('Roadside:', addRoadside(scene, track, terrain));
       console.log('Chalk marks: ' + addChalkMarks(scene, track).map((m) => `${m.km}km@${(m.d / 1000).toFixed(2)}:${m.alt}m/${m.grade.toFixed(1)}%`).join(' '));
@@ -117,7 +123,7 @@ const ROUTES = {
     cullSigns: true,
     dem: { meta: '/coast-croisic.json', bin: '/coast-croisic-dem.bin' },
     preload: (meta) => preloadCoast(meta),
-    setupTerrain: (scene, track, dem, extra) => { warpSeafront(dem, extra); seasideRasters(dem, extra, track); return buildCoastTerrain(scene, track, dem, extra); },
+    setupTerrain: (scene, track, dem, extra) => { pullRoadToSea(track, dem, extra); warpSeafront(dem, extra); seasideRasters(dem, extra, track); return buildCoastTerrain(scene, track, dem, extra); },
     setupAtmosphere: (scene, renderer, sun, sunDir) => coastAtmosphere(scene, renderer, sun, sunDir),
     cameraFar: 6500,
     roadStyle: 'coast',
@@ -135,6 +141,9 @@ const ROUTES = {
       (window._coastUpdaters = window._coastUpdaters || []).push(granite.update);
       if (localStorage.getItem('vv.debug') === '1') window._granite = granite;
       console.log('Granite:', JSON.stringify({ items: granite.items, counts: granite.counts, chunks: granite.chunks, meshes: granite.meshes, trisHero: granite.trisHero, trisNear: granite.trisNear, trisFar: granite.trisFar }));
+      const reefs = addReefsAndBoulders(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(reefs.update);
+      if (localStorage.getItem('vv.debug') === '1') window._reefs = reefs;
+      const landmarks = addOffshoreLandmarks(scene, track, terrain); if (localStorage.getItem('vv.debug') === '1') window._landmarks = landmarks;
       if (progress) await progress('Trees…', 0.88);
       const veg = addCoastVegetation(scene, track, terrain); (window._coastUpdaters = window._coastUpdaters || []).push(veg.update);
       console.log('Trees:', JSON.stringify({ pines: veg.pines, shrubs: veg.shrubs }), 'instances');
@@ -163,6 +172,10 @@ const FTP_KEY = 'vv.ftp';
 let pelotonSettings = loadPelotonSettings();
 let peloton = null;
 let draftRed = 0; // player's CdA reduction from the draft (0..0.36)
+let draftDisp = 0; // EMA-smoothed draft saving (%) for stable HUD display
+let draftShown = false;
+let draftHoldT = 0;
+let draftLastPct = -1;
 let FTP_W = Number(localStorage.getItem(FTP_KEY)) || 160; // saved locally, default 160 W
 let rideStarted = false;
 let arrivedFinish = false;
@@ -298,6 +311,33 @@ const hud = {
   draft: document.getElementById('draft-ind'),
 };
 
+function setDraftHud(shown, pct = 0) {
+  if (!hud.draft) return;
+  const p = shown ? Math.max(1, pct) : -1;
+  const active = hud.draft.dataset.active === '1';
+  if (shown === active && p === draftLastPct) return;
+  draftLastPct = p;
+  hud.draft.dataset.active = shown ? '1' : '0';
+  if (shown) {
+    hud.draft.textContent = 'Drafting −' + p + '%';
+    hud.draft.style.display = '';
+  } else {
+    hud.draft.style.display = 'none';
+  }
+}
+
+function resetDraftHud() {
+  draftRed = 0;
+  draftDisp = 0;
+  draftShown = false;
+  draftHoldT = 0;
+  draftLastPct = -1;
+  if (hud.draft) {
+    hud.draft.dataset.active = '0';
+    hud.draft.style.display = 'none';
+  }
+}
+
 function formatRideTime(seconds) {
   const s = Math.floor(seconds);
   const hrs = Math.floor(s / 3600);
@@ -363,6 +403,10 @@ const rideCameras = createRideCameras({
   ),
 });
 window.veloRideCameras = rideCameras;
+// Pornichet – Le Croisic: automatic helicopter views (intro flyby + ports + salt marshes)
+const coastAerial = createCoastAerial({ camera, sampleTrack, getTrack: () => track, getTerrain: () => window._terrain, getGroundAt: () => groundAt,
+  isBusy: () => rideCameras.getState().phase !== 'chase' });
+window.veloAerial = coastAerial;
 const ridePhotos = createRidePhotos({
   renderer, scene, camera, sampleTrack,
   getTrack: () => track,
@@ -457,7 +501,7 @@ const sensors = createSensors((msg) => {
     hud.watts.textContent = Math.round(state.watts);
     { const zn = zoneFor(state.watts || 0), el = document.getElementById('zone');
       el.textContent = zn.z; el.style.background = zn.color; el.style.color = zn.fg;
-      document.getElementById('pctftp').textContent = `(${Math.round(zn.pct)} %)`; }
+      document.getElementById('pctftp').textContent = `(${Math.round(zn.pct)}%)`; }
     hud.cadence.textContent = Math.round(state.cadence);
     hud.source.textContent = state.source || 'ws';
     
@@ -525,13 +569,14 @@ function recordStats(dt, here) {
 const fmtT = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + 'h ' : '') + String(m).padStart(h ? 2 : 1, '0') + 'm ' + String(x).padStart(2, '0') + 's'; };
 function startHomeArrival() {
   if (homeArrival || !routeTerrain || !routeTerrain.home) return;
-  distanceM = homeFinish.d; physV = 0; rideStarted = false; arrivedFinish = true;
+  distanceM = homeFinish.d; physV = 0; rideStarted = false; arrivedFinish = true; resetDraftHud();
   rideCameras.reset(); // back to the chase camera before the arrival shot takes over
-  homeArrival = createArrival({ home: routeTerrain.home, camera, groundAt, duration: 7, keep: renderer.domElement,
+  homeArrival = createArrival({ home: routeTerrain.home, camera, groundAt, duration: routeTerrain.home.arrivalDuration || 7, keep: renderer.domElement,
     onDone: () => { homeArrival = null; window.veloArrival = null; rideCameras.reset(); showStats('ride finished · welcome home'); } });
   window.veloArrival = homeArrival; // debug hook (screenshots): .paused / .t / .skip()
 }
 function showStats(label = 'ride paused') {
+  resetDraftHud();
   document.getElementById('stats-route').textContent = ROUTES[selectedRoute].name + ' · ' + label;
   const kmh = (ms) => (ms * 3.6).toFixed(1);
   const avgV = S.moving ? S.dist / S.moving : 0, avgW = S.elapsed ? S.wSum / S.elapsed : 0;
@@ -541,16 +586,16 @@ function showStats(label = 'ride paused') {
   const zones = POWER_ZONES.map((z, i) => { const p = (S.zones[i] / tot) * 100;
     return `<div class="st-z"><span class="st-zt" style="background:${z.color};color:${z.fg}">${z.z}</span><span class="st-zn">${z.name}</span><span class="st-zb"><i style="width:${p.toFixed(1)}%;background:${z.color}"></i></span><span class="st-zp">${fmtT(S.zones[i])}</span></div>`; }).join('');
   document.getElementById('stats-body').innerHTML = `
-    <div class="st-sec">Time &amp; distance</div><div class="st-grid">
+    <div class="st-sec">Time &amp; distance</div><div class="st-grid st-grid-4">
       ${card('Riding time', fmtT(S.moving), 'Total: ' + fmtT(S.elapsed))}
       ${card('Distance', (S.dist / 1000).toFixed(2) + ' km')}
       ${card('Average speed', kmh(avgV) + ' km/h')}
       ${card('Top speed', kmh(S.maxV) + ' km/h')}</div>
-    <div class="st-sec">Climbing</div><div class="st-grid">
+    <div class="st-sec">Climbing</div><div class="st-grid st-grid-3">
       ${card('Climbed', Math.round(S.gain) + ' m')}
       ${card('Descended', Math.round(S.loss) + ' m')}
       ${card('Average slope', S.dist > 50 ? (((S.gain - S.loss) / S.dist) * 100).toFixed(1) + ' %' : '—', 'uphill minus downhill')}</div>
-    <div class="st-sec">Effort</div><div class="st-grid">
+    <div class="st-sec">Effort</div><div class="st-grid st-grid-4">
       ${card('Average power', Math.round(avgW) + ' W', Math.round((avgW / FTP_W) * 100) + ' % of your FTP')}
       ${card('Max power', Math.round(S.wMax) + ' W')}
       ${card('Normalized power', np ? Math.round(np) + ' W' : '—', 'how hard it really felt')}
@@ -902,11 +947,15 @@ function tick(forcedDt) {
     if (!homeIntro && now - lastSent > 1000) { sensors.sendRoute(here.gradePct, here.pos.y); routeGrade = here.gradePct; pushTrainer(); lastSent = now; }
     if (distanceM >= track.length) {
       if (ROUTES[selectedRoute].loop === false) {
-        if (!arrivedFinish) {
-          arrivedFinish = true;
-          showCoachingMessage('Finish — Villard-Reculas', false);
-        }
         distanceM = track.length;
+        if (!arrivedFinish) {
+          if (routeTerrain && routeTerrain.home) {
+            startHomeArrival();
+          } else {
+            arrivedFinish = true;
+            showCoachingMessage('Finish — Villard-Reculas', false);
+          }
+        }
       } else {
         distanceM = 0;
       }
@@ -919,10 +968,25 @@ function tick(forcedDt) {
     rider.position.set(pos.x, roadY + 0.42, pos.z);
     riderModel.update(dt, state.cadence, physV);
     if (peloton) {
-      peloton.update(dt, distanceM, physV, !!(rideStarted && !homeIntro && !homeArrival));
+      const riding = !!(rideStarted && !homeIntro && !homeArrival);
+      peloton.update(dt, distanceM, physV, riding);
       draftRed = peloton.player.red;
-      const sv = Math.round(peloton.player.saving * 100);
-      if (sv >= 3) { hud.draft.style.display = ''; hud.draft.textContent = 'Drafting −' + sv + '%'; } else hud.draft.style.display = 'none';
+      if (riding) {
+        const a = 1 - Math.exp(-Math.min(dt, 0.25) / 0.4);
+        draftDisp += (peloton.player.saving * 100 - draftDisp) * a;
+        if (!draftShown) {
+          if (draftDisp >= 4) { draftShown = true; draftHoldT = 0.8; }
+        } else {
+          draftHoldT = Math.max(0, draftHoldT - dt);
+          if (draftHoldT <= 0 && draftDisp < 2) draftShown = false;
+        }
+        setDraftHud(draftShown, Math.round(draftDisp));
+      } else {
+        draftDisp = 0; draftShown = false; draftHoldT = 0;
+        setDraftHud(false);
+      }
+    } else if (draftRed !== 0 || draftShown || draftDisp !== 0) {
+      resetDraftHud();
     }
     if (updateMinimap && !phoneMapCollapsed()) updateMinimap(pos, dir); // phone: map folded into an icon, no redraw
     
@@ -966,6 +1030,10 @@ function tick(forcedDt) {
     }
     if (selectedRoute === 'croisic' && window._terrain && !homeIntro && !homeArrival && camera.position.distanceToSquared(camPos) < 1e-4) {
       const yaw = seaGaze(camera, window._terrain); if (yaw) camera.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), yaw);
+    }
+    if (selectedRoute === 'croisic' && homeIntro) coastAerial.reset(); // the Pornichet house intro plays first; our flyby follows it
+    if (selectedRoute === 'croisic' && window._terrain && !homeIntro && !homeArrival && !window._cameraOverride) {
+      coastAerial.update(dt, { distanceM, rider, live: !!(rideStarted && rideStartTime > 0 && document.getElementById('stats')?.style.display !== 'flex') });
     }
     if (window._cameraOverride) {
       const o = window._cameraOverride;
@@ -1241,6 +1309,7 @@ function loadRoute() {
       rideCameras.reset();
       if (peloton) peloton.dispose();
       peloton = pelotonSettings.count > 0 ? createPeloton({ scene, sampleTrack, groundAt, getFtp: () => FTP_W, settings: pelotonSettings }) : null;
+      resetDraftHud();
       if (peloton) { peloton.reset(track, distanceM, route.loop !== false); console.log('Group ride:', pelotonSettings.count, 'riders,', pelotonSettings.pace); }
       if (localStorage.getItem('vv.debug') === '1') window.veloPeloton = peloton;
       window._routeReady = true;
@@ -1260,17 +1329,23 @@ function loadRoute() {
         });
         drawWorkoutProfileStatic();
       } };
-      if (terrain.home && !window._noIntro) {
-        // nothing of the ride counts before the intro ends (the frames rendered while loading included)
-        const resetRide = () => { rideStartTime = 0; distanceM = 0; physV = 0; Object.assign(S, structuredClone(S_INIT)); S.t0 = Date.now(); ridePhotos.resetCaptures(); };
-        resetRide();
-        homeIntro = createIntro({ home: terrain.home, track, camera, sampleTrack, groundAt, duration: 15, keep: renderer.domElement,
-          onDone: () => { homeIntro = null; resetRide(); rideCameras.reset(); startWorkout(); } });
-        window.veloIntro = homeIntro; // debug hook (screenshots): .paused / .t / .skip()
+      if (terrain.home) {
         window.veloHome = terrain.home;
-        homeFinish = homeFinishDistance(terrain.home, track, sampleTrack);
-        console.log('Arrival: finish at', homeFinish.d.toFixed(0), 'm,', homeFinish.e.toFixed(1), 'm from the garden gate');
+        homeFinish = terrain.home.finishDist != null
+          ? { d: terrain.home.finishDist, e: 0 }
+          : homeFinishDistance(terrain.home, track, sampleTrack);
+        console.log('Arrival: finish at', homeFinish.d.toFixed(0), 'm');
         window.veloArrive = () => { distanceM = homeFinish.d - 0.5; rideStarted = true; startHomeArrival(); return homeArrival; }; // debug hook
+        if (terrain.home.hasIntro !== false && !window._noIntro) {
+          // nothing of the ride counts before the intro ends (the frames rendered while loading included)
+          const resetRide = () => { rideStartTime = 0; distanceM = 0; physV = 0; Object.assign(S, structuredClone(S_INIT)); S.t0 = Date.now(); ridePhotos.resetCaptures(); resetDraftHud(); };
+          resetRide();
+          homeIntro = createIntro({ home: terrain.home, track, camera, sampleTrack, groundAt, duration: 15, keep: renderer.domElement,
+            onDone: () => { homeIntro = null; resetRide(); rideCameras.reset(); startWorkout(); } });
+          window.veloIntro = homeIntro; // debug hook (screenshots): .paused / .t / .skip()
+        } else {
+          startWorkout();
+        }
       } else startWorkout();
     })
     .catch((e) => { console.error('GPX', e); closeLoadProgress(); hud.source.textContent = 'GPX not found'; });

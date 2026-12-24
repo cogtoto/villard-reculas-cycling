@@ -1,6 +1,6 @@
 import { createTrainer } from './trainer.js';
 import { createPowerChart, createHrChart, zoneFor, zoneForHr } from './chart.js';
-import { createHrSensor, classifyBleError, mergeHrCandidates, formatHrDeviceLabel, openHrFixSettings, HR_SCAN_DURATION_MS } from './hr-sensor.js';
+import { createHrSensor, classifyBleError, mergeHrCandidates, formatHrDeviceLabel, openHrFixSettings, HR_SCAN_DURATION_MS, HR_STORAGE_KEY, parseSavedHrDevice, serializeHrDevice } from './hr-sensor.js';
 import { bleCardView, formatConnectedStatus } from './ble-card-view.js';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 
@@ -224,7 +224,9 @@ function refreshHrChartVisibility() {
 // keepalive (trainer stops notifying at 0 W on some models) so the PC keeps "companion" as source
 setInterval(() => { if (trainer.connected || hrSensor.connected) send({ type: 'companion', ...last, ts: Date.now() }); }, 1000);
 
-const defaultHrHint = 'Wear the strap, turn Location on, allow Nearby devices, and disconnect the strap from any watch or other app first.';
+const defaultHrHint = 'Moisten electrodes and disconnect from watch if needed. Turn Location on and allow Nearby devices.';
+let hrConnecting = false;
+const savedHr = () => parseSavedHrDevice(localStorage.getItem(HR_STORAGE_KEY));
 let lastHrError = null, lastBleError = null;
 let hrScanTimer = null, bleScanTimer = null;
 let hrFound = new Map(), bleFound = new Map();
@@ -317,6 +319,8 @@ async function connectTrainerDevice(dev) {
 }
 
 async function connectHrDevice(dev) {
+  if (hrConnecting) return;
+  hrConnecting = true;
   await stopHrScanUi();
   hrEls.btn.disabled = true;
   hrEls.btn.textContent = 'Connecting…';
@@ -326,7 +330,7 @@ async function connectHrDevice(dev) {
   try {
     const r = await hrSensor.connectTo(dev.deviceId, dev.name);
     showHrConnected(r.name);
-    localStorage.setItem('vv.hrDevice', r.name);
+    localStorage.setItem(HR_STORAGE_KEY, serializeHrDevice({ deviceId: r.deviceId || dev.deviceId, name: r.name }));
   } catch (e) {
     const info = classifyBleError(e);
     log('HR: ' + info.message);
@@ -334,10 +338,12 @@ async function connectHrDevice(dev) {
     setStatus('hr-status', info.message.slice(0, 80), 'off');
     showHint(hrEls, info.message, true);
     showSettings(hrEls, info.code, { set code(v) { lastHrError = v; } });
+  } finally {
+    hrConnecting = false;
   }
 }
 
-async function startDeviceScan({ kind, sensor, els, foundRef, setFound, scanningRef, setScanning, timerRef, setTimer, onPick, emptyError, scanningHint, pickHint }) {
+async function startDeviceScan({ kind, sensor, els, foundRef, setFound, scanningRef, setScanning, timerRef, setTimer, onPick, onSeen, emptyError, scanningHint, pickHint }) {
   if (scanningRef()) {
     await (kind === 'HR' ? stopHrScanUi() : stopBleScanUi());
     els.btn.disabled = false;
@@ -370,9 +376,13 @@ async function startDeviceScan({ kind, sensor, els, foundRef, setFound, scanning
     setFound(map);
     renderDeviceList(els, map, onPick);
     await sensor.startScan((dev) => {
+      const key = String(dev.deviceId || '').toLowerCase();
+      const prev = map.get(key);
       rememberDevice(map, dev);
+      if (prev && dev.name && dev.name !== prev.name) map.get(key).name = dev.name; // scan response brought the real name
       setFound(map);
       renderDeviceList(els, map, onPick);
+      onSeen?.(dev);
     });
     setScanning(true);
     setTimer(setTimeout(async () => {
@@ -428,6 +438,14 @@ $('hr-btn').onclick = () => startDeviceScan({
   timerRef: () => hrScanTimer,
   setTimer: (v) => { hrScanTimer = v; },
   onPick: connectHrDevice,
+  // Fast path: auto-connect as soon as the remembered strap is seen.
+  onSeen: (dev) => {
+    const s = savedHr();
+    if (s?.deviceId && !hrConnecting && !hrSensor.connected && String(dev.deviceId).toLowerCase() === s.deviceId.toLowerCase()) {
+      log('HR: remembered strap seen, connecting…');
+      connectHrDevice(dev);
+    }
+  },
   emptyError: 'No heart-rate sensor found',
   scanningHint: 'Scanning for nearby sensors and listing paired / already-connected devices…',
   pickHint: 'Select your heart-rate strap from the list. If it is missing, disconnect it from any watch and scan again.',
@@ -484,6 +502,15 @@ for (const [id, delta] of [['gear-up', 1], ['gear-down', -1]]) {
 }
 
 if ($('ip').value) connectPc();
+
+// Remembered HR strap: try a direct connect on launch; on failure the user can still scan and pick.
+(async () => {
+  const s = savedHr();
+  if (!s?.deviceId) return;
+  log(`HR: reconnecting to saved strap ${s.name || s.deviceId}…`);
+  await connectHrDevice({ deviceId: s.deviceId, name: s.name });
+  if (!hrSensor.connected) showHint(hrEls, 'Saved strap not reachable. ' + defaultHrHint, true);
+})();
 
 // Keep screen awake at JavaScript level (redundant with FLAG_KEEP_SCREEN_ON, but belt-and-braces)
 KeepAwake.keepAwake().catch(e => log('KeepAwake unavailable: ' + e.message));

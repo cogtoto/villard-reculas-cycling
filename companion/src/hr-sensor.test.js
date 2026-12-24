@@ -8,6 +8,10 @@ import {
   formatHrDeviceLabel,
   HR_SCAN_OPTIONS,
   HR_SERVICE,
+  HR_SCAN_DURATION_MS,
+  hrCandidateFromScan,
+  parseSavedHrDevice,
+  serializeHrDevice,
 } from './hr-sensor.js';
 
 let passed = 0, failed = 0;
@@ -157,7 +161,8 @@ test('HR_SCAN_OPTIONS: no strict 0x180D service filter', () => {
   assert(!('services' in HR_SCAN_OPTIONS) || !HR_SCAN_OPTIONS.services || HR_SCAN_OPTIONS.services.length === 0,
     'services filter must be absent/empty so straps that omit 0x180D from ads are visible');
   assertEquals(HR_SCAN_OPTIONS.optionalServices, [HR_SERVICE]);
-  assertEquals(HR_SCAN_OPTIONS.allowDuplicates, false);
+  assertEquals(HR_SCAN_OPTIONS.allowDuplicates, true); // name may only arrive in the scan response
+  assertEquals(HR_SCAN_DURATION_MS, 30000);
 });
 
 test('isNamedDevice: requires a trimmed name', () => {
@@ -186,6 +191,20 @@ test('mergeHrCandidates: includes connected/bonded even without names; scan only
   assertEquals(formatHrDeviceLabel(a), 'MyStrap (already connected)');
   assertEquals(formatHrDeviceLabel(list.find((d) => d.deviceId === '22:22')), 'Polar H10 (paired)');
   assertEquals(formatHrDeviceLabel(list.find((d) => d.deviceId === '33:33')), 'TICKR FIT');
+});
+
+test('hrCandidateFromScan: named, localName, unnamed 0x180D, unnamed other', () => {
+  assertEquals(hrCandidateFromScan({ device: { deviceId: 'A1', name: 'GEONAUTE' } }), { deviceId: 'A1', name: 'GEONAUTE' });
+  assertEquals(hrCandidateFromScan({ device: { deviceId: 'A2' }, localName: 'Dual HR' }), { deviceId: 'A2', name: 'Dual HR' });
+  assertEquals(hrCandidateFromScan({ device: { deviceId: 'A3' }, uuids: ['0000180d-0000-1000-8000-00805f9b34fb'] }), { deviceId: 'A3', name: 'Heart-rate sensor' });
+  assertEquals(hrCandidateFromScan({ device: { deviceId: 'A4' }, uuids: ['180D'] }), { deviceId: 'A4', name: 'Heart-rate sensor' });
+  assertEquals(hrCandidateFromScan({ device: { deviceId: 'A5' }, uuids: ['0000180f-0000-1000-8000-00805f9b34fb'] }), null);
+});
+
+test('saved HR device: JSON round-trip and legacy plain name', () => {
+  assertEquals(parseSavedHrDevice(serializeHrDevice({ deviceId: 'AA:BB', name: 'GEONAUTE' })), { deviceId: 'AA:BB', name: 'GEONAUTE' });
+  assertEquals(parseSavedHrDevice('GEONAUTE'), { deviceId: null, name: 'GEONAUTE' });
+  assertEquals(parseSavedHrDevice(null), null);
 });
 
 console.log(`\n=== HR tests: ${passed} passed, ${failed} failed ===`);

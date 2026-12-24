@@ -7,6 +7,7 @@
 //  2. addSeasideDecor(): instanced dune mounds, marram tufts, sand fences, gorse, beach parasols
 //     and waving flags (beach clubs, both ports, pennants on sailing masts). ~10 draw calls.
 import * as THREE from 'three';
+import { hermitageBeachClear } from './coast-hermitage.js';
 import { PORNICHET_HOUSE } from './pornichet-house.js';
 
 // the two ports stay faithful (IGN quays + buildings)
@@ -206,7 +207,7 @@ export function seasideRasters(dem, assets, track) {
         const lon = C.lonW + (i + 0.5) * sx, ci = Math.round((lon - CM.lonW) / CM.step); if (ci < 0 || ci >= nx) continue;
         const k = cj * nx + ci, q = (j * W + i) * 4, a = Math.max(mask[k * 4], mask[k * 4 + 2]) / 255 * 0.9; if (a <= 0) continue;
         const wet = mask[k * 4 + 1] / 255;
-        const tr = 250 - wet * 22, tg = 236 - wet * 22, tb = 184 - wet * 14;   // dry blond / soft beige-yellow wet band
+        const tr = 244 - wet * 26, tg = 218 - wet * 26, tb = 158 - wet * 20;   // warm sunlit golden coastal sand / darker wet tide band
         px[q] += (tr - px[q]) * a; px[q + 1] += (tg - px[q + 1]) * a; px[q + 2] += (tb - px[q + 2]) * a;
       } }
     g.putImageData(id, 0, 0); assets.color.needsUpdate = true; }
@@ -237,15 +238,109 @@ function colorGeo(geo, f) { const P = geo.attributes.position, c = new Float32Ar
   for (let i = 0; i < P.count; i++) { f(P.getX(i), P.getY(i), P.getZ(i), o); c[i * 3] = o.r; c[i * 3 + 1] = o.g; c[i * 3 + 2] = o.b; }
   geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); return geo; }
 
-function tuftGeometry() { // 7 marram blades, leaning out, straw tips
-  const pos = [], col = [], base = [0.36, 0.58, 0.30], tip = [0.70, 0.80, 0.46];
-  for (let b = 0; b < 7; b++) { const a = b * 2.39996 + 0.3, r = 0.05 + (b % 3) * 0.05, lean = 0.25 + (b % 2) * 0.2, h = 0.62 + ((b * 37) % 5) * 0.08, w = 0.045;
-    const cx = Math.cos(a) * r, cz = Math.sin(a) * r, px = -Math.sin(a) * w, pz = Math.cos(a) * w, tx = cx + Math.cos(a) * lean, tz = cz + Math.sin(a) * lean;
-    pos.push(cx - px, 0, cz - pz, cx + px, 0, cz + pz, tx, h, tz); col.push(...base, ...base, ...tip); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
-  // blades: normals mostly up so they light like grass
-  const N = g.attributes.normal; for (let i = 0; i < N.count; i++) N.setXYZ(i, N.getX(i) * 0.3, 1, N.getZ(i) * 0.3); g.normalizeNormals?.();
-  return g;
+const GRASS_MODE = 'A'; // natural arching Atlantic marram grass (oyats) alpha-card tussocks
+function grassCardTexture(mode) {
+  let sd = mode === 'A' ? 97 : 211; const r = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+  const W = 256, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  // transparent mid-sage fill prevents dark mipmap halos
+  g.fillStyle = 'rgba(116,134,84,0)'; g.fillRect(0, 0, W, H);
+  // fanning cluster of slender arching marram blades (oyats): olive/sage base -> sun-bleached straw tips
+  const n = 46;
+  for (let k = 0; k < n; k++) {
+    const u = (k / (n - 1)) * 2 - 1 + (r() - 0.5) * 0.16; // -1..+1 fan angle
+    const x0 = W * (0.5 + u * 0.18 + (r() - 0.5) * 0.06), y0 = H;
+    const h = H * (0.42 + (1 - Math.abs(u) * 0.35) * 0.42 + (r() - 0.5) * 0.18);
+    const fan = u * (58 + r() * 34) + 12; // gentle outward arch + slight sea-breeze lean
+    const droop = 0.22 + Math.abs(u) * 0.28 + r() * 0.15;
+    const wBase = 2.0 + r() * 1.5;
+    const tipX = Math.max(4, Math.min(W - 4, x0 + fan * (1 + droop * 0.45)));
+    const tipY = Math.max(8, y0 - h * (1 - droop * 0.38));
+    const cx = x0 + fan * 0.45, cy = y0 - h * 0.88;
+    const dry = r() < 0.38;
+    const grad = g.createLinearGradient(0, y0, 0, tipY);
+    grad.addColorStop(0, '#465e36');
+    grad.addColorStop(0.32, dry ? '#7c8754' : '#5e7a45');
+    grad.addColorStop(0.72, dry ? '#b2a978' : '#8fa16c');
+    grad.addColorStop(1, dry ? '#d8cca0' : '#bab282');
+    g.fillStyle = grad; g.beginPath();
+    g.moveTo(x0 - wBase, y0);
+    g.quadraticCurveTo(cx - wBase * 0.45, cy, tipX, tipY);
+    g.quadraticCurveTo(cx + wBase * 0.45, cy, x0 + wBase, y0);
+    g.closePath(); g.fill();
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.premultiplyAlpha = false; return t;
+}
+function tuftGeometry(mode = GRASS_MODE) { // 3 gently tilted crossed cards = 6 tris (full organic tussock from every angle)
+  const parts = [], nCards = 3, w = 1.28, h = 0.78;
+  for (let k = 0; k < nCards; k++) {
+    const p = new THREE.PlaneGeometry(w, h);
+    p.translate(0, h / 2 - 0.06, 0);
+    p.rotateX(0.12);
+    p.rotateY(k * Math.PI / nCards + 0.3);
+    parts.push(p.toNonIndexed());
+  }
+  const P = [], U = [], N = [];
+  for (const p of parts) { const a = p.attributes.position, u = p.attributes.uv; for (let i = 0; i < a.count; i++) { P.push(a.getX(i), a.getY(i), a.getZ(i)); U.push(u.getX(i), u.getY(i)); N.push(0, 1, 0); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  return geo;
+}
+
+function gorseCardTexture() { // low wind-sculpted coastal gorse (ajoncs) & heath: ragged olive sprigs + delicate golden blossom tips
+  let sd = 517; const r = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+  const W = 256, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = 'rgba(78,98,52,0)'; g.fillRect(0, 0, W, H);
+  // 1) low spreading woody/olive-green gorse sprigs radiating in an irregular organic cushion (wider than tall)
+  const sprigs = 72;
+  for (let k = 0; k < sprigs; k++) {
+    const u = (k / (sprigs - 1)) * 2 - 1 + (r() - 0.5) * 0.18;
+    const x0 = W * (0.5 + u * 0.24 + (r() - 0.5) * 0.08), y0 = H * (0.96 - r() * 0.08);
+    // irregular wind-sculpted dome envelope (asymmetric, ragged edges)
+    const env = Math.max(0.18, 1 - u * u * 0.72) * (0.62 + r() * 0.44);
+    const len = H * 0.56 * env;
+    const ang = -Math.PI / 2 + u * 1.18 + (r() - 0.5) * 0.35 + 0.1;
+    const tx = Math.max(6, Math.min(W - 6, x0 + Math.cos(ang) * len * 1.15));
+    const ty = Math.max(18, Math.min(H - 6, y0 + Math.sin(ang) * len));
+    const w = 3.2 + r() * 3.4;
+    const shade = r();
+    g.strokeStyle = shade < 0.33 ? '#3b522a' : shade < 0.7 ? '#4e6a37' : '#658046';
+    g.lineWidth = w; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo((x0 + tx) * 0.5 + (r() - 0.5) * 14, (y0 + ty) * 0.5 - 8, tx, ty); g.stroke();
+    // small side thorns / fine foliage tufts along the sprig
+    for (let s = 0; s < 3; s++) {
+      const f = 0.45 + s * 0.24;
+      const px = x0 + (tx - x0) * f + (r() - 0.5) * 8, py = y0 + (ty - y0) * f + (r() - 0.5) * 6;
+      g.fillStyle = s === 2 ? '#6f894b' : '#4a6434';
+      g.beginPath(); g.ellipse(px, py, 4.5 + r() * 4.5, 2.5 + r() * 2.5, ang + (r() - 0.5) * 0.8, 0, Math.PI * 2); g.fill();
+    }
+    // delicate golden-yellow gorse blossom clusters near outer/upper tips
+    if (r() < 0.48 && ty < H * 0.76) {
+      const nb = 2 + Math.floor(r() * 3);
+      for (let b = 0; b < nb; b++) {
+        const bx = tx + (r() - 0.5) * 14, by = ty + (r() - 0.5) * 10;
+        g.fillStyle = r() < 0.55 ? '#e4b830' : '#f1ce54';
+        g.beginPath(); g.arc(bx, by, 2.2 + r() * 2.1, 0, Math.PI * 2); g.fill();
+      }
+    }
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.premultiplyAlpha = false; return t;
+}
+function gorseCardGeometry() { // 4 organic cards (3 tilted radiating + 1 low angled canopy) = 8 tris (down from 20-tri icosahedron)
+  const parts = [], w = 1.55, h = 0.72;
+  for (let k = 0; k < 3; k++) {
+    const p = new THREE.PlaneGeometry(w, h);
+    p.translate(0, h / 2 - 0.08, 0);
+    p.rotateX(0.18);
+    p.rotateY(k * Math.PI / 3 + 0.25);
+    parts.push(p.toNonIndexed());
+  }
+  const cap = new THREE.PlaneGeometry(w * 0.85, w * 0.78);
+  cap.rotateX(-Math.PI / 2 + 0.22);
+  cap.translate(0, h * 0.34, 0);
+  parts.push(cap.toNonIndexed());
+  const P = [], U = [], N = [];
+  for (const p of parts) { const a = p.attributes.position, u = p.attributes.uv; for (let i = 0; i < a.count; i++) { P.push(a.getX(i), a.getY(i), a.getZ(i)); U.push(u.getX(i), u.getY(i)); N.push(0, 1, 0); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  return geo;
 }
 
 function fenceTexture() { // ganivelle: chestnut slats between two wires
@@ -321,23 +416,34 @@ export function addSeasideDecor(scene, track, T, town) {
       for (let t = 9; t < front; t += 3) {
         const j = (rnd() - 0.5) * 5, x = p.x + nx * t + p.tx * j, z = p.z + nz * t + p.tz * j, c = T.classAt(x, z);
         if (c !== DUNE && c !== HEATH) continue;
+        if (hermitageBeachClear(T, x, z)) continue;
         const r = rnd();
         if (c === DUNE) {
           if (r < 0.06 && t > 12 && t < front - 4 && !occ.has(oKey(x, z, 12))) {
             const len = 14 + rnd() * 16, wid = 7 + rnd() * 5, h = Math.min(2.4, 0.7 + (t - 10) * 0.03 + rnd() * 1.0);
             if (free(x, z, 8.5 + wid / 2) && free(x + p.tx * len / 2, z + p.tz * len / 2, 9) && free(x - p.tx * len / 2, z - p.tz * len / 2, 9)) {
               occ.add(oKey(x, z, 12)); mounds.push({ x, z, y: T.heightAt(x, z) - 0.35 * h, len, wid, h, ang: Math.atan2(-p.tz, p.tx) + (rnd() - 0.5) * 0.5, tone: rnd() });
-              for (let k = 0; k < 10; k++) { const a = rnd() * 6.283, u = Math.sqrt(rnd()) * 0.8, lx = Math.cos(a) * u, lz = Math.sin(a) * u, ca = Math.cos(mounds.at(-1).ang), sa = Math.sin(mounds.at(-1).ang);
+              for (let k = 0; k < 7; k++) { const a = rnd() * 6.283, u = Math.sqrt(rnd()) * 0.8, lx = Math.cos(a) * u, lz = Math.sin(a) * u, ca = Math.cos(mounds.at(-1).ang), sa = Math.sin(mounds.at(-1).ang);
                 const ox = lx * len / 2 * ca + lz * wid / 2 * sa, oz = -lx * len / 2 * sa + lz * wid / 2 * ca, hh = mounds.at(-1).y + h * Math.sqrt(Math.max(0, 1 - u * u)) - 0.1;
                 tufts.push({ x: x + ox, z: z + oz, y: hh, s: 0.9 + rnd() * 0.7, a: rnd() * 6.28, tone: rnd() }); }
             }
-          } else if (r < 0.3 && free(x, z, 5.2)) tufts.push({ x, z, y: T.heightAt(x, z) - 0.05, s: 0.8 + rnd() * 0.8, a: rnd() * 6.28, tone: rnd() });
-        } else if (r < 0.12 && free(x, z, 5.5)) gorse.push({ x, z, y: T.heightAt(x, z) - 0.1, s: 0.6 + rnd() * 0.9, a: rnd() * 6.28, bloom: rnd() < 0.4 });
+          } else if (r < 0.23 && free(x, z, 5.8)) {
+            const y0 = T.heightAt(x, z), pk = T.assets.seaside?.pix(x, z), dw = pk >= 0 ? T.assets.seaside.bd[pk] : 99;
+            if (y0 >= SEA + 1.5 && dw >= 8 && t < front - 3) tufts.push({ x, z, y: y0 - 0.06, s: 0.85 + rnd() * 0.75, a: rnd() * 6.28, tone: rnd() });
+          }
+        } else if (r < 0.15 && free(x, z, 6.0)) {
+          // Coastal heath: keep vegetation well back on upper dune crest / grassy verge / cliff shoulder (never on bare lower beach sand near the surf!)
+          const y0 = T.heightAt(x, z), pk = T.assets.seaside?.pix(x, z), dw = pk >= 0 ? T.assets.seaside.bd[pk] : 99;
+          if (y0 >= SEA + 2.2 && dw >= 11 && t < front - 5) {
+            if (rnd() < 0.58) tufts.push({ x, z, y: y0 - 0.06, s: 0.85 + rnd() * 0.75, a: rnd() * 6.28, tone: rnd() });
+            else gorse.push({ x, z, y: y0 - 0.06, s: 0.62 + rnd() * 0.52, a: rnd() * 6.28, bloom: rnd() < 0.45 });
+          }
+        }
       }
       // sand fence along the dune front (sandy shore only), every second sample
       if (kind === DUNE && shore !== 3 && front > 14 && (q & 1) === 0) {
         const x = p.x + nx * (front - 1.5), z = p.z + nz * (front - 1.5);
-        if (free(x, z, 8) && !occ.has(oKey(x, z, 6))) { occ.add(oKey(x, z, 6)); fences.push({ x, z, y: T.heightAt(x, z) - 0.15, ang: Math.atan2(-p.tz, p.tx) }); }
+        if (free(x, z, 8) && !occ.has(oKey(x, z, 6)) && !hermitageBeachClear(T, x, z)) { occ.add(oKey(x, z, 6)); fences.push({ x, z, y: T.heightAt(x, z) - 0.15, ang: Math.atan2(-p.tz, p.tx) }); }
       }
     }
   }
@@ -365,7 +471,7 @@ export function addSeasideDecor(scene, track, T, town) {
       // parasols: a loose group further down the beach
       const n = bay ? 7 + Math.floor(rnd() * 7) : 3 + Math.floor(rnd() * 3);
       for (let k = 0; k < n; k++) { const tt = E + 12 + rnd() * Math.max(6, width - 22), aa = (rnd() - 0.5) * 70, x = p.x + nx * tt + p.tx * aa, z = p.z + nz * tt + p.tz * aa;
-        if (T.classAt(x, z) !== 2 || !free(x, z, 8)) continue;
+        if (T.classAt(x, z) !== 2 || !free(x, z, 8) || hermitageBeachClear(T, x, z)) continue;
         parasols.push({ x, z, y: T.heightAt(x, z), tilt: (rnd() - 0.5) * 0.3, a: rnd() * 6.28, col: [0xe8452c, 0x1e5fb4, 0xffcc1f, 0xf7f7f2, 0x2fa38a, 0xef7fa0][Math.floor(rnd() * 6)] }); }
     }
   }
@@ -401,14 +507,19 @@ export function addSeasideDecor(scene, track, T, town) {
   const moundGeo = colorGeo(new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z, o) => o.setRGB(0.86, 0.78, 0.46).lerp(new THREE.Color(0.97, 0.90, 0.58), Math.min(1, Math.max(0, (y - 0.35) / 0.5)) * 0.8));
   { const P = moundGeo.attributes.position; for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i), y = P.getY(i); const w = 1 + (hash01(Math.round(x * 9), Math.round(z * 9)) - 0.5) * 0.18 * y; P.setXYZ(i, x * w, y * (0.85 + 0.3 * hash01(Math.round(z * 7), Math.round(x * 7))), z * w); } moundGeo.computeVertexNormals(); }
   chunks(scene, moundGeo, sandMat, mounds, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ang), new THREE.Vector3(it.len / 2, it.h, it.wid / 2)); im.setMatrixAt(i, m); im.setColorAt(i, c.setRGB(0.96 + it.tone * 0.06, 0.97 + it.tone * 0.03, 0.95)); }, 1100, 'veg', list, 800);
-  const tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const tuftMat = new THREE.MeshLambertMaterial({ map: grassCardTexture(GRASS_MODE), alphaTest: 0.45, side: THREE.DoubleSide });
   const tuftGeo = tuftGeometry();
-  chunks(scene, tuftGeo, tuftMat, tufts, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.a), new THREE.Vector3(it.s, it.s * (0.9 + it.tone * 0.4), it.s)); im.setMatrixAt(i, m); im.setColorAt(i, c.setRGB(0.92 + it.tone * 0.12, 0.95 + it.tone * 0.08, 0.9)); }, 240, 'veg', list, 400);
+  chunks(scene, tuftGeo, tuftMat, tufts, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.a), new THREE.Vector3(it.s, it.s * (0.9 + it.tone * 0.4), it.s)); im.setMatrixAt(i, m); im.setColorAt(i, c.setRGB(0.92 + it.tone * 0.12, 0.95 + it.tone * 0.08, 0.9)); }, 240, 'veg', list, 550);
   const fenceGeo = new THREE.PlaneGeometry(6.2, 1.15); fenceGeo.translate(0, 0.575, 0);
   const fenceMat = new THREE.MeshLambertMaterial({ map: fenceTexture(), side: THREE.DoubleSide, alphaTest: 0.5 });
   chunks(scene, fenceGeo, fenceMat, fences, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ang), new THREE.Vector3(1, 1, 1)); im.setMatrixAt(i, m); }, 700, 'veg', list);
-  const gorseGeo = colorGeo(new THREE.IcosahedronGeometry(1, 0).scale(1, 0.6, 1).translate(0, 0.35, 0), (x, y, z, o) => o.setRGB(1, 1, 1));
-  chunks(scene, gorseGeo, sandMat, gorse, (m, c, it, i, im) => { m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.a), new THREE.Vector3(it.s, it.s, it.s)); im.setMatrixAt(i, m); im.setColorAt(i, it.bloom ? c.setRGB(0.95, 0.78, 0.22) : c.setRGB(0.30 + (i % 5) * 0.012, 0.52 + (i % 3) * 0.02, 0.27)); }, 700, 'veg', list);
+  const gorseMat = new THREE.MeshLambertMaterial({ map: gorseCardTexture(), alphaTest: 0.42, side: THREE.DoubleSide });
+  const gorseGeo = gorseCardGeometry();
+  chunks(scene, gorseGeo, gorseMat, gorse, (m, c, it, i, im) => {
+    m.compose(new THREE.Vector3(it.x, it.y, it.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.a), new THREE.Vector3(it.s * 1.1, it.s * 0.85, it.s * 1.1));
+    im.setMatrixAt(i, m);
+    im.setColorAt(i, it.bloom ? c.setRGB(1.04, 1.0, 0.86) : c.setRGB(0.82 + (i % 4) * 0.04, 0.90 + (i % 3) * 0.03, 0.78));
+  }, 600, 'veg', list);
   // parasol: pole + 8-sided canopy (merged, vertex colours: white pole, canopy tinted by instance colour)
   const pole = new THREE.CylinderGeometry(0.03, 0.03, 2.1, 4).translate(0, 1.05, 0), canopy = new THREE.ConeGeometry(1.15, 0.45, 8, 1, true).translate(0, 2.15, 0);
   const pg = mergeTwo(colorGeo(pole, (x, y, z, o) => o.setRGB(0.55, 0.55, 0.55)), colorGeo(canopy, (x, y, z, o) => o.setRGB(1, 1, 1)));

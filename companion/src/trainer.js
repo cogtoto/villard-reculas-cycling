@@ -1,6 +1,7 @@
 // BLE home trainer — parsers & FTMS control adapted from ../velo-virtuel/sensors.js
 import { BleClient, ScanMode } from '@capacitor-community/bluetooth-le';
 import { mergeHrCandidates, isNamedDevice, checkHrPrerequisites } from './hr-sensor.js';
+import { addScanListener, removeScanListener, hasService, withGattLock, sleep } from './ble-scan.js';
 
 export const CPS = '00001818-0000-1000-8000-00805f9b34fb', CPM = '00002a63-0000-1000-8000-00805f9b34fb';
 export const FTMS = '00001826-0000-1000-8000-00805f9b34fb', IBD = '00002ad2-0000-1000-8000-00805f9b34fb';
@@ -61,18 +62,26 @@ export function createTrainer({ onData, onLog = () => {}, onDisconnect = () => {
 
   async function startScan(onDevice) {
     await checkHrPrerequisites();
-    try { await BleClient.stopLEScan(); } catch { /* no active scan */ }
     scanning = true;
+    const seen = new Set();
     onLog('[trainer] Scanning for trainers (FTMS / CPS)…');
-    await BleClient.requestLEScan(TRAINER_SCAN_OPTIONS, (result) => {
+    // The shared scan may run unfiltered while the HR scan is active: filter here too.
+    await addScanListener('trainer', TRAINER_SCAN_OPTIONS, (result) => {
       const dev = result?.device;
-      if (isNamedDevice(dev)) onDevice?.(dev);
+      if (!isNamedDevice(dev)) return;
+      const uuids = result.uuids || [];
+      if (uuids.length && !hasService(uuids, '1826') && !hasService(uuids, '1818')) return;
+      if (!uuids.length && !looksLikeTrainer(dev)) return;
+      const key = String(dev.deviceId).toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      onDevice?.(dev);
     });
   }
 
   async function stopScan() {
     scanning = false;
-    try { await BleClient.stopLEScan(); } catch { /* already stopped */ }
+    try { await removeScanListener('trainer'); } catch { /* already stopped */ }
   }
 
   async function disconnect() {
@@ -86,9 +95,14 @@ export function createTrainer({ onData, onLog = () => {}, onDisconnect = () => {
   }
 
   async function connectTo(id, name) {
-    const t0 = Date.now();
     await stopScan();
+    await sleep(300); // let the stack settle after stopping the scan
     await checkHrPrerequisites();
+    return withGattLock(() => connectLocked(id, name));
+  }
+
+  async function connectLocked(id, name) {
+    const t0 = Date.now();
     if (deviceId && deviceId !== id) {
       try { await BleClient.disconnect(deviceId); } catch { /* replace previous trainer */ }
       deviceId = null;

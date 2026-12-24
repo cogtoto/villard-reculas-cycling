@@ -166,7 +166,25 @@ export function addSeaviewVegetation(scene, track, T) {
   const merge = (gs) => { const ng = gs.map((g) => g.index ? g.toNonIndexed() : g), out = new THREE.BufferGeometry(); for (const name of ['position', 'normal', 'color']) { const arr = []; for (const g of ng) arr.push(...g.attributes[name].array); out.setAttribute(name, new THREE.Float32BufferAttribute(arr, 3)); } return out; };
   const blob = (r, x, y, z, sy, hex, d = 0) => { const g = new THREE.IcosahedronGeometry(r, d); g.scale(1, sy, 1); g.translate(x, y, z); return col(g, hex); };
   // geometries
-  const gShrub = merge([blob(1, 0, 0.55, 0, 0.62, 0xffffff)]);                       // tinted per instance
+  // Replace faceted icosahedron gShrub with an organic multi-blade arching coastal shrub tussock (no flat polyhedra)
+  const gShrub = (() => {
+    const pos = [], nor = [], cols = [], N = 9;
+    for (let b = 0; b < N; b++) {
+      const a = (b / N) * Math.PI * 2 + (b % 3) * 0.19, ca = Math.cos(a), sa = Math.sin(a);
+      const w = 0.14 + (b % 2) * 0.04, L = 0.52 + (b % 3) * 0.12, lean = 0.42 + (b % 2) * 0.14;
+      const P = (r, side, h) => [ca * r - sa * side, h, sa * r + ca * side];
+      const v0 = P(0.05, -w, 0), v1 = P(0.05, w, 0), v2 = P(lean * 0.6, w * 0.72, L * 0.65), v3 = P(lean * 0.6, -w * 0.72, L * 0.65), vt = P(lean, 0, L * 0.92);
+      const tris = [[v0, v1, v2], [v0, v2, v3], [v3, v2, vt]];
+      for (const tri of tris) for (const v of tri) {
+        pos.push(...v); nor.push(0, 1, 0);
+        const f = 0.65 + 0.35 * Math.min(1, v[1] / (L * 0.9));
+        cols.push(f, f * 1.02, f * 0.92);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    return g;
+  })();
   const gTama = (() => { const t = new THREE.CylinderGeometry(0.06, 0.1, 1.4, 4); t.translate(0, 0.7, 0); return merge([col(t, 0x6a4a36), blob(0.95, 0, 1.7, 0, 0.7, 0x9db39a), blob(0.7, 0.55, 1.35, 0.25, 0.7, 0xb2a8b0), blob(0.6, -0.5, 1.45, -0.2, 0.7, 0x8fae92)]); })();
   const gPine = (() => { const t = new THREE.CylinderGeometry(0.16, 0.26, 8.5, 4); t.translate(0, 4.25, 0); return merge([col(t, 0x80583c), blob(2.5, 0.4, 9.3, 0, 0.42, 0x3f7a3a), blob(1.8, -1.6, 8.5, 0.5, 0.45, 0x4f8c40)]); })();
   const gTuft = (() => {
@@ -194,7 +212,7 @@ export function addSeaviewVegetation(scene, track, T) {
   };
   const shrubGreens = [0x4f7f3a, 0x5d8a43, 0x6f8f4a, 0x7a9a58, 0x4a6e3a, 0x8c9a5a];
   const meshes = [
-    make(gShrub, lit, items.shrub, { sc: (p) => [1.2 * p.s, 0.9 * p.s, 1.1 * p.s], dy: -0.1 }, (c, p) => c.setHex(shrubGreens[Math.floor(rnd() * shrubGreens.length)]), false),
+    make(gShrub, tuftMat, items.shrub, { sc: (p) => [1.15 * p.s, 0.85 * p.s, 1.15 * p.s], dy: -0.05 }, (c, p) => c.setHex(shrubGreens[Math.floor(rnd() * shrubGreens.length)]), false),
     make(gTama, lit, items.tama, { sc: (p) => [1.4 * p.s, 1.1 * p.s, 1.4 * p.s], dy: -0.1 }, null, false),
     make(gPine, lit, items.pine, { sc: (p) => [p.s, p.s * (0.85 + rnd() * 0.3), p.s], dy: -0.2 }, null, true),
     make(gTuft, tuftMat, items.tuft, { sc: (p) => [1.25 * p.s, 1.0 * p.s, 1.25 * p.s], dy: -0.02 }, (c) => c.setHex([0x7d9f4a, 0x93a957, 0x6f9440, 0xa2ad66][Math.floor(rnd() * 4)]), false),

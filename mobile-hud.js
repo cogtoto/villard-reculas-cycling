@@ -40,8 +40,8 @@ body.is-phone #hud .h-hr { grid-column: 1 / span 2; grid-row: 2; }
 body.is-phone #hud .h-dist { grid-column: 1; grid-row: 3; }
 body.is-phone #hud .h-time { grid-column: 2; grid-row: 3; }
 body.is-phone #hud .h-grade { grid-column: 1 / span 2; grid-row: 4; }
-body.is-phone #hud #draft-ind { margin-left: 0 !important; padding: 0 4px !important; font-size: 9px; border-radius: 3px !important; }
-body.is-phone #hud.drafting .h-speed .unit { display: none; }
+body.is-phone #hud .h-draft { grid-column: 1 / span 2; grid-row: 5; height: 14px; display: flex; align-items: center; }
+body.is-phone #hud #draft-ind { margin-left: 0 !important; padding: 0 4px !important; font-size: 9px; line-height: 13px; border-radius: 3px !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.is-phone #hint { display: none; }
 
 /* workout panel: compact, under the map icon */
@@ -159,8 +159,8 @@ function build() {
   // drafting badge: the game shows/hides #draft-ind inline; mirror it as a class to tidy the compact HUD
   const draft = document.getElementById('draft-ind'), hud = document.getElementById('hud');
   if (draft && hud) {
-    const sync = () => hud.classList.toggle('drafting', draft.style.display !== 'none');
-    new MutationObserver(sync).observe(draft, { attributes: true, attributeFilter: ['style'] });
+    const sync = () => hud.classList.toggle('drafting', draft.dataset.active === '1' || draft.style.display !== 'none');
+    new MutationObserver(sync).observe(draft, { attributes: true, attributeFilter: ['style', 'data-active'] });
     sync();
   }
   let t = 0;

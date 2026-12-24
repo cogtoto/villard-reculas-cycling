@@ -91,7 +91,13 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     let s = 0, w = 0;
     for (let j = i; j >= 0 && cum[i] - cum[j] <= 70; j--) { const k = 1 - (cum[i] - cum[j]) / 80; s += raw[j] * k; w += k; }
     for (let j = i + 1; j < n && cum[j] - cum[i] <= 70; j++) { const k = 1 - (cum[j] - cum[i]) / 80; s += raw[j] * k; w += k; }
-    pts[i].y = Math.max(SEA + 0.9, s / w);
+    let py = Math.max(SEA + 0.9, s / w);
+    { // Le Croisic harbor quay: keep road & quay promenade ~1.95 m above sea level (smooth 45 m blend)
+      const dx = Math.max(0, -6620 - pts[i].x, pts[i].x - -6120), dz = Math.max(0, -2680 - pts[i].z, pts[i].z - -2080);
+      const dm = Math.hypot(dx, dz);
+      if (dm < 45) { const t = 1 - dm / 45, sm = t * t * (3 - 2 * t); py = Math.max(py, SEA + 0.9 + 1.08 * sm); }
+    }
+    pts[i].y = py;
   }
 
   // --- Index des points denses du tracé (pas 3 m) : distance + altitude route
@@ -123,6 +129,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     if (k === 1) { const dl = seaDistAt(x, z); return Math.min(d > -2.9 ? d : -9, SEA - 0.5 - Math.min(10, dl * 0.04)); }
     if (k === 2 || k === 3) return Math.max(SEA - 2.5, Math.min(d, 9));
     if (k === 4) return Math.max(SEA + 1.2, d - 0.15); // oeillets
+    if (k === 8 && x > -6700 && x < -6050 && z > -2750 && z < -2000) return SEA - 1.6; // Le Croisic inner harbor basin water
     return Math.max(SEA + 0.35, d);
   };
   const C = M.color;
@@ -167,7 +174,10 @@ export function buildCoastTerrain(scene, track, dem, assets) {
     let y = naturalY(x, z);
     const r = roadLimits(x, z);
     if (r.d < 120) {
-      if (r.d < 90) y = Math.max(y, r.y - 0.12 - Math.max(0, r.d - 6) * 0.25);
+      const inCroisicBasin = classAt(x, z) === 8 && x > -6700 && x < -6050 && z > -2750 && z < -2000;
+      const slope = inCroisicBasin ? 0.85 : 0.25;
+      const d0 = inCroisicBasin ? 9.0 : 6.0;
+      if (r.d < 90) y = Math.max(y, r.y - 0.12 - Math.max(0, r.d - d0) * slope);
       y = Math.min(y, r.cap);
     }
     hy[k] = y;
@@ -202,7 +212,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
   const [RX0, RZ0] = toXZ(RMm.latN + RMm.step / 2, RMm.lonW - RMm.step / 2), [RX1, RZ1] = toXZ(RMm.latN + RMm.step / 2 - RM.h * RMm.step, RMm.lonW - RMm.step / 2 + RM.w * RMm.step);
   const rockRect = new THREE.Vector4(RX0, RZ0, RX1 - RX0, RZ1 - RZ0);
   const SM = assets.seaside?.maskTex ? assets.seaside : null;
-  if (SM) landMat.defines = { VV_SAND: 1 };   // v0.5.63 seaside look: blond sand + mottling
+  if (SM) landMat.defines = { VV_SAND: 1 };
   landMat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: detail };
     if (SM) { sh.uniforms.uSandMask = { value: SM.maskTex }; sh.uniforms.uSandRect = { value: new THREE.Vector4(...SM.maskRect) }; }
@@ -252,7 +262,19 @@ export function buildCoastTerrain(scene, track, dem, assets) {
           diffuseColor.rgb = mix(diffuseColor.rgb, g, rk);
           rkFine = rk * fade;
         }
-#ifdef VV_SAND
+{ // coastal meadow grain : only on green-dominant ground, fades with distance
+          vec3 gc = diffuseColor.rgb; float gd = smoothstep(0.02, 0.08, gc.g - max(gc.r, gc.b) * 0.92) * (1.0 - rk);
+          if (gd > 0.0) {
+            float n1 = texture2D(uDetail, vDW.xz / 2.3).r, n2 = texture2D(uDetail, vDW.xz / 7.0 + 0.37).r, n3 = texture2D(uDetail, vDW.xz / 31.0 + 0.71).r;
+            float lum = dot(gc, vec3(0.3, 0.59, 0.11));
+            vec3 olive = vec3(0.20, 0.27, 0.09), sage = vec3(0.30, 0.40, 0.17), sun = vec3(0.42, 0.52, 0.18);
+            vec3 m = mix(olive, sage, smoothstep(0.3, 0.7, n3)); m = mix(m, sun, smoothstep(0.55, 0.8, n2) * 0.7);
+            m *= 0.78 + n1 * 0.44;
+            m *= clamp(lum / 0.40, 0.75, 1.25);
+            diffuseColor.rgb = mix(gc, m, gd * mix(0.55, 0.9, fade));
+          }
+        }
+        #ifdef VV_SAND
         { vec2 suv = (vDW.xz - uSandRect.xy) / uSandRect.zw;
           if (all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0)))) {
             vec4 sm = texture2D(uSandMask, suv);
@@ -263,7 +285,7 @@ export function buildCoastTerrain(scene, track, dem, assets) {
               float m1 = fb(vDW.xz * 0.085), m2 = fb(vDW.xz * 0.31 + 4.0);
               float mot = (m1 - 0.5) * 0.13 + (m2 - 0.5) * 0.07;
               float grain = gh(floor(vDW.xz * 7.0)) - 0.5;
-              vec3 blond = vec3(0.95, 0.86, 0.42) * (1.0 + mot) * (1.0 + grain * 0.07 * sNear);
+              vec3 blond = vec3(0.97, 0.83, 0.50) * (1.0 + mot) * (1.0 + grain * 0.07 * sNear);
               blond = mix(blond, blond * vec3(0.84, 0.82, 0.72), sm.g);          // soft beige-yellow wet band
               diffuseColor.rgb = mix(diffuseColor.rgb, blond, sand * 0.92);
             }
@@ -338,8 +360,11 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
     fog: true, transparent: true, depthWrite: false,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uSun: { value: new THREE.Vector3(-0.45, 0.42, 0.78) },
-      uDeep: { value: new THREE.Color(0x1868b8) }, uMid: { value: new THREE.Color(0x2a98d6) }, uShallow: { value: new THREE.Color(0x58c4e0) },   // Atlantique vif : cobalt au large, azur, turquoise-bleu près du bord
-      uSky: { value: new THREE.Color(0x8cc8ec) }, uField: { value: null }, uRect: { value: rect },
+      uDeep: { value: new THREE.Color(0x0c4f8f) },
+      uMid: { value: new THREE.Color(0x1688bc) },
+      uShallow: { value: new THREE.Color(0x3fe0cc) },
+      uSky: { value: new THREE.Color(0x9ed4f5) },
+      uField: { value: null }, uRect: { value: rect },
     }]),
     vertexShader: `
       uniform float uTime; uniform sampler2D uField; uniform vec4 uRect;
@@ -348,12 +373,12 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
       float fieldD(vec2 p){ vec2 uv = (p - uRect.xy) / uRect.zw; if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 765.0; return texture2D(uField, uv).r * 765.0; }
       void main(){
         vec4 wp0 = modelMatrix * vec4(position, 1.0);
-        vAmp = smoothstep(20.0, 400.0, fieldD(wp0.xz));
+        vAmp = smoothstep(18.0, 320.0, fieldD(wp0.xz));
         vec3 p = position;
-        p.y += (sin(wp0.x*0.004 + uTime*0.6)*0.35 + sin(wp0.z*0.006 - uTime*0.8)*0.25) * vAmp;
+        p.y += (sin(wp0.x*0.0045 + uTime*0.65)*0.30 + sin(wp0.z*0.0065 - uTime*0.82)*0.22) * vAmp;
         vec4 wp = modelMatrix * vec4(p, 1.0); vW = wp.xyz;
         vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;
-        vec3 transformed = p; // requis par le brouillard d'altitude (installHeightFog)
+        vec3 transformed = p;
         #include <fog_vertex>
       }`,
     fragmentShader: `
@@ -364,60 +389,83 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
       float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
-      float toonSoft(float t, float bands, float edge){
-        float x = clamp(t, 0.0, 1.0) * (bands - 1.0);
-        float i = floor(x); float f = fract(x);
-        return (i + smoothstep(0.5 - edge, 0.5 + edge, f)) / max(bands - 1.0, 1.0);
+      float waveH(vec2 p, float t){
+        float w = 0.0;
+        w += sin(p.x * 0.14 + p.y * 0.09 + t * 1.45) * 0.42;
+        w += sin(p.x * -0.09 + p.y * 0.18 - t * 1.15) * 0.34;
+        w += (vn(p * 0.18 + vec2(t * 0.38, -t * 0.24)) - 0.5) * 0.85;
+        w += (vn(p * 0.48 + vec2(-t * 0.52, t * 0.44)) - 0.5) * 0.42;
+        return w;
       }
       void main(){
-        float d = fieldD(vW.xz);
         vec2 q = vW.xz;
-        vec3 n = normalize(vec3(
-          -0.06*cos(q.x*0.21+q.y*0.13+uTime*2.1) - 0.04*cos(q.x*0.53-uTime*2.9) - 0.03*cos(q.x*1.37+q.y*0.71+uTime*3.7),
-          1.0,
-          -0.06*cos(q.y*0.17-q.x*0.09-uTime*1.7) - 0.04*cos(q.y*0.47+uTime*2.5) - 0.03*cos(q.y*1.21-q.x*0.83-uTime*3.3)));
-        vec3 toCam = cameraPosition - vW; float dist = length(toCam); vec3 v = toCam / dist;
+        float dRaw = fieldD(q);
+        // Sheltered Le Croisic inner harbor basin: deep Breton harbor blue-teal (no surf foam blanket where fieldD=0)
+        float inHarb = (smoothstep(-6680.0, -6640.0, q.x) - smoothstep(-6120.0, -6080.0, q.x)) * (smoothstep(-2720.0, -2680.0, q.y) - smoothstep(-2100.0, -2060.0, q.y));
+        float d = mix(dRaw, max(dRaw, 55.0), inHarb);
+        vec3 toCam = cameraPosition - vW; float dist = length(toCam); vec3 v = toCam / max(dist, 0.001);
         vec3 L = normalize(uSun);
-        // soft toon steps (moderately cartoon: 4 depth bands, 3 fresnel bands, soft edges)
-        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
-        float shallow = 1.0 - smoothstep(0.0, 70.0, d);
-        float depthT = toonSoft(1.0 - smoothstep(6.0, 650.0, d), 4.0, 0.16);
-        vec3 c0 = uDeep, c1 = mix(uDeep, uMid, 0.55), c2 = uMid, c3 = uShallow;
-        vec3 water = mix(c0, c1, clamp(depthT * 3.0, 0.0, 1.0));
-        water = mix(water, c2, clamp(depthT * 3.0 - 1.0, 0.0, 1.0));
-        water = mix(water, c3, clamp(depthT * 3.0 - 2.0, 0.0, 1.0));
-        float fresT = toonSoft(fres, 3.0, 0.20);
-        vec3 col = mix(water, uSky, fresT * 0.34);
-        vec3 r = reflect(-L, n);
-        float rv = max(dot(r, v), 0.0);
-        // crisp stylized sun glint (hard core + small halo), no broad wash
-        float glint = smoothstep(0.32, 0.68, pow(rv, 180.0));
-        float halo = smoothstep(0.18, 0.55, pow(rv, 36.0)) * 0.28;
-        col += vec3(1.0, 0.97, 0.88) * (glint * 1.05 + halo);
-        // paillettes : micro-facettes plus franches (cellule ~0.6 m, renouvelées ~8 fois/s)
-        float cs = 1.25 / (1.0 + dist * 0.011);
+        // Dual-layer scrolling procedural wave normal perturbation (attenuated at far distance to prevent aliasing)
+        float att = 1.0 / (1.0 + dist * 0.0018);
+        float eps = 0.65;
+        float hc = waveH(q, uTime);
+        float hx = waveH(q + vec2(eps, 0.0), uTime);
+        float hz = waveH(q + vec2(0.0, eps), uTime);
+        vec2 grad = vec2(hx - hc, hz - hc) * (0.28 * att);
+        // Fine crisp capillary ripples
+        grad.x += (cos(q.x * 0.95 + q.y * 0.62 + uTime * 2.6) * 0.032 + cos(q.x * 1.85 - q.y * 1.1 + uTime * 3.4) * 0.018) * att;
+        grad.y += (cos(q.y * 0.88 - q.x * 0.54 - uTime * 2.2) * 0.032 + cos(q.y * 1.72 + q.x * 1.25 - uTime * 3.1) * 0.018) * att;
+        vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
+
+        // Smooth depth gradient: turquoise-emerald shallows -> luminous azure-teal -> Atlantic cobalt
+        float shallow = 1.0 - smoothstep(0.0, 80.0, d);
+        float midT = 1.0 - smoothstep(22.0, 320.0, d);
+        vec3 water = mix(uDeep, uMid, smoothstep(0.0, 1.0, midT));
+        water = mix(water, uShallow, pow(shallow, 1.05) * 0.95);
+        water += vec3(0.02, 0.07, 0.05) * shallow * shallow; // Tidepool-like luminous turquoise over sand
+
+        // Sunlit subsurface turquoise glow on wave crests
+        float crest = clamp(hc * 0.35 + 0.5, 0.0, 1.0);
+        float sunDiff = max(dot(n, L), 0.0);
+        water += vec3(0.04, 0.16, 0.15) * crest * (0.45 + 0.55 * shallow) * att;
+        water *= 0.86 + 0.24 * sunDiff;
+
+        // Realistic Fresnel sky reflection
+        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 4.2);
+        vec3 col = mix(water, uSky, fres * 0.52);
+
+        // Crisp sunlit specular + sparkling wave glints (Zwift coastal feel)
+        vec3 H = normalize(L + v);
+        float ndh = max(dot(n, H), 0.0);
+        float broadSpec = pow(ndh, 38.0) * 0.45;
+        float sharpSpec = pow(ndh, 210.0) * 1.55;
+        // Micro-glints on sunlit wave facets
+        float cs = 1.15 / (1.0 + dist * 0.008);
         vec2 cell = floor(q * cs);
-        float hsh = h21(cell + floor(uTime * 7.0 + h21(cell) * 8.0));
-        vec2 fc = fract(q * cs) - 0.5; float dotm = 1.0 - smoothstep(0.05, 0.26, length(fc));
-        vec3 nf = normalize(n + vec3(hsh - 0.5, 0.0, h21(cell.yx + hsh) - 0.5) * 0.55);
-        float spark = pow(max(dot(reflect(-L, nf), v), 0.0), 140.0);
-        float g = smoothstep(0.30, 0.72, spark) * step(0.52, hsh) * dotm;
-        col += vec3(1.0, 0.99, 0.94) * g * 1.55;
-        // seaside pass: a broad glitter path towards the sun (wider lobe, sparser facets) so the sea twinkles at a glance
-        vec3 nf2 = normalize(n + vec3(h21(cell + 3.1 + hsh) - 0.5, 0.0, h21(cell.yx - 7.7 + hsh) - 0.5) * 0.9);
-        float spark2 = pow(max(dot(reflect(-L, nf2), v), 0.0), 22.0);
-        float g2 = smoothstep(0.45, 0.85, spark2) * step(0.8, h21(cell * 1.7 + floor(uTime * 5.0))) * dotm;
-        col += vec3(1.0, 0.98, 0.9) * g2 * 1.3; g = max(g, g2);
-        // écume : liseré blanc net sur le rivage + rouleaux plus dessinés
-        float nz = vn(q * 0.08 + uTime * 0.15) * 0.6 + vn(q * 0.3 - uTime * 0.3) * 0.4;
-        float edge = 1.0 - smoothstep(0.0, 2.3 + nz * 3.2, d);
-        float rolls = smoothstep(0.86, 0.94, sin(d * 0.34 - uTime * 1.4 + nz * 3.0)) * (1.0 - smoothstep(3.0, 32.0, d));
-        rolls = max(rolls, smoothstep(0.9, 0.97, sin(d * 0.11 - uTime * 0.9 + nz * 2.0)) * smoothstep(20.0, 34.0, d) * (1.0 - smoothstep(40.0, 70.0, d)) * smoothstep(0.35, 0.7, nz)); // outer breakers
-        float foam = smoothstep(0.30, 0.62, clamp(edge * 1.15 + rolls * (0.5 + 0.5 * nz), 0.0, 1.0));
-        col = mix(col, vec3(1.0, 1.0, 1.0), foam * 0.95);
-        float alpha = mix(0.98, 0.58, shallow * shallow);
-        alpha = max(alpha, foam); alpha = max(alpha, min(1.0, g));
-        alpha = mix(alpha, 1.0, fresT * 0.45);
+        float r1 = h21(cell + floor(uTime * 5.0 + h21(cell) * 6.0));
+        vec2 fc = fract(q * cs) - 0.5;
+        float dotm = 1.0 - smoothstep(0.06, 0.32, length(fc));
+        vec3 nf = normalize(n + vec3(r1 - 0.5, 0.0, h21(cell.yx + r1) - 0.5) * 0.55);
+        float spark = pow(max(dot(nf, H), 0.0), 90.0);
+        float glint = smoothstep(0.28, 0.72, spark) * step(0.45, r1) * dotm;
+        // Subtle sunlit ripple highlights even away from direct sun path
+        float rippleHi = smoothstep(0.56, 0.88, crest) * (0.14 + 0.14 * shallow) * att;
+        col += vec3(1.0, 0.98, 0.91) * (broadSpec + sharpSpec + glint * 1.45) + vec3(0.85, 0.97, 1.0) * rippleHi;
+
+        // Soft organic animated shoreline foam lace (never harsh solid harbor blobs)
+        float nz = vn(q * 0.14 + vec2(uTime * 0.18, -uTime * 0.12)) * 0.55 + vn(q * 0.42 - uTime * 0.28) * 0.45;
+        float surge = sin(uTime * 1.35 + vn(q * 0.03) * 6.0) * 0.7;
+        float edgeBand = 1.0 - smoothstep(0.0, 1.8 + nz * 2.6 + surge * 0.5, d);
+        float lace = smoothstep(0.32, 0.75, nz) * edgeBand;
+        float innerEdge = (1.0 - smoothstep(0.0, 1.1 + nz * 0.9, d)) * 0.92;
+        float waveLine = smoothstep(0.86, 0.96, sin(d * 0.38 - uTime * 1.55 + nz * 3.2)) * smoothstep(2.0, 6.0, d) * (1.0 - smoothstep(8.0, 26.0, d)) * (0.45 + 0.55 * nz);
+        float foam = clamp(max(innerEdge, lace * 0.85) + waveLine * 0.55, 0.0, 1.0);
+        col = mix(col, vec3(0.98, 0.99, 1.0), foam * 0.88);
+
+        float alpha = mix(0.97, 0.68, shallow * shallow);
+        alpha = max(alpha, foam * 0.92);
+        alpha = max(alpha, min(1.0, sharpSpec + glint));
+        alpha = mix(alpha, 1.0, fres * 0.42);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -431,97 +479,145 @@ function buildSea(scene, fieldTex, rect, SEA, cx, cz) {
   return { mesh, mat };
 }
 
-// Atmosphère : ciel bleu Normandie, mais soleil bas au sud-sud-ouest (reflets sur la mer) et brume légère.
+// Atmosphère : ciel azur lumineux, nuages cumulus sculptés, brume chaude d'horizon (style côte ensoleillée).
 export function coastAtmosphere(scene, renderer, sun, sunDir) {
   const before = new Set(scene.children);
   const res = normandyAtmosphere(scene, renderer, sun, sunDir);
-  // ciel Croisic seulement : bleu clair et vif, entre le bleu royal saturé et le bleu pâle délavé — uniforms du dôme propres à cet appel
-  const U = res.dome.material.uniforms;
-  U.uHorizon.value.set(0xe2f0fc); U.uMid.value.set(0x7eb6e6); U.uTop.value.set(0x4b98e4);
-  scene.background = new THREE.Color(0x4b98e4);
-  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 26), THREE.MathUtils.degToRad(-28)); // +z = sud
-  for (const c of scene.children) if (!before.has(c) && c.isMesh && c.geometry?.parameters?.radius === 90) c.position.copy(sunDir).multiplyScalar(3000);
-  // brouillard d'altitude (installHeightFog) : near/far = bas/haut de la nappe -> voile léger au niveau de la mer
-  scene.fog = new THREE.Fog(new THREE.Color(0xd6e9f8), -4000, 1300);
-  renderer.toneMappingExposure = 1.15;
+  // Warm sunny directional + hemisphere lighting (lively sand/rocks/grass without clipping pure white walls)
+  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 32), THREE.MathUtils.degToRad(-32));
+  sun.color.set(0xfff1d6);
+  sun.intensity = 2.65;
+  scene.traverse((o) => {
+    if (o.isHemisphereLight) {
+      o.color.set(0xc0e2ff);
+      o.groundColor.set(0xd9c394);
+      o.intensity = 1.35;
+    }
+  });
+  for (const c of scene.children) if (!before.has(c) && c.isMesh && c.geometry?.parameters?.radius === 90) c.visible = false;
+  scene.background = new THREE.Color(0xdbeaf3);
+  // Horizon-matched atmospheric distance fog (smoothly blends distant headlands & buildings)
+  scene.fog = new THREE.FogExp2(new THREE.Color(0xdbeaf3), 0.00050);
+  renderer.toneMappingExposure = 1.08;
   seasideSky(res);
   return res;
 }
 
-// v0.5.63 seaside look (Pornichet route only): mockup sky — blue zenith, pale hazy horizon, soft procedural clouds
-// drawn in the dome shader (no extra draw call); the cartoon cloud sprites are hidden on this route.
+// Azure sky dome + sculpted fluffy white cumulus clouds + warm horizon glow (0 extra draw calls)
 function seasideSky(res) {
   const dome = res?.dome; if (!dome) return;
   const U = dome.material.uniforms;
-  U.uHorizon.value.set(0xd3e0e6); U.uMid.value.set(0x7fb0e0); U.uTop.value.set(0x3f78cc);
-  const fs = dome.material.fragmentShader;
-  dome.material.fragmentShader = fs.replace('void main() {', `float skHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-      float skNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(skHash(i),skHash(i+vec2(1,0)),f.x),mix(skHash(i+vec2(0,1)),skHash(i+vec2(1,1)),f.x),f.y);}
-      float skFbm(vec2 p){float s=0.0,a=0.5;for(int i=0;i<5;i++){s+=a*skNoise(p);p=p*2.03+vec2(1.7,9.2);a*=0.5;}return s;}
-      void main() {`)
-    .replace('gl_FragColor = vec4(c, 1.0);', `if (d.y > -0.01) {
-          // clouds on a projected sky plane, stretched toward the horizon
-          vec2 p = d.xz / (max(d.y, 0.0) + 0.42) * 0.95;
-          float warp = skFbm(p * 1.1 + 3.0);
-          float n = skFbm(p + warp * 0.8);
-          float band = smoothstep(-0.01, 0.035, d.y) * (1.0 - smoothstep(0.45, 0.75, d.y));
-          float cov = smoothstep(0.47, 0.62, n) * band;
-          float top = skFbm(p + warp * 0.8 + vec2(0.0, 0.25));
-          float shade = smoothstep(0.50, 0.64, top);
-          vec3 lit = vec3(1.0, 0.99, 0.97), dark = vec3(0.66, 0.71, 0.80);
-          vec3 cc = mix(dark, lit, 0.35 + 0.65 * shade);
-          cc = mix(cc, lit, smoothstep(0.66, 0.8, n) * 0.6);
-          cc = mix(uHorizon, cc, smoothstep(0.0, 0.06, d.y));
-          c = mix(c, cc, cov * 0.92);
-          c = mix(c, uHorizon, (1.0 - smoothstep(0.0, 0.05, d.y)) * 0.35);
-        }
-        gl_FragColor = vec4(c, 1.0);`);
+  U.uHorizon.value.set(0xddeff6);
+  U.uMid.value.set(0x66b2eb);
+  U.uTop.value.set(0x2574cc);
+  dome.material.fragmentShader = `
+    uniform vec3 uHorizon, uMid, uTop, uDisc, uHalo, uSun;
+    varying vec3 vDir;
+    float skHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float skNoise(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(skHash(i), skHash(i + vec2(1.0, 0.0)), f.x),
+                 mix(skHash(i + vec2(0.0, 1.0)), skHash(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+    float skFbm(vec2 p){
+      float s = 0.0, a = 0.52;
+      for (int i = 0; i < 5; i++) {
+        s += a * skNoise(p);
+        p = p * 2.03 + vec2(3.1, 7.4);
+        a *= 0.48;
+      }
+      return s;
+    }
+    // Distinct billowy cumulus banks: macro cloud islands modulated by rounded puffy cauliflower lobes
+    float cumulusDensity(vec2 p){
+      float macro = skFbm(p * 0.58 + vec2(1.7, -2.3));
+      float puffs = skFbm(p * 1.85 + vec2(macro * 0.9, -macro * 0.7));
+      float detail = skNoise(p * 4.2 + vec2(2.1, 5.3));
+      return macro * 0.58 + puffs * 0.30 + detail * 0.12;
+    }
+    void main() {
+      vec3 d = normalize(vDir);
+      float h = clamp(d.y, 0.0, 1.0);
+      // Bright sunny azure sky fading cleanly to warm sunlit pale-cyan horizon
+      vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.19, h));
+      c = mix(c, uTop, smoothstep(0.14, 0.68, h));
+      // Soft natural atmospheric sun glow
+      vec3 sunN = normalize(uSun);
+      float s = max(dot(d, sunN), 0.0);
+      c += vec3(1.0, 0.96, 0.86) * (pow(s, 9.0) * 0.14 + pow(s, 72.0) * 0.32 + pow(s, 480.0) * 0.55);
+
+      if (d.y > -0.02) {
+        // Project onto curved sky plane so distinct cumulus banks sit cleanly above the horizon (~65% clear blue sky)
+        vec2 p = d.xz / (max(d.y, 0.0) + 0.36) * 0.82;
+        float raw = cumulusDensity(p);
+        float band = smoothstep(0.012, 0.075, d.y) * (1.0 - smoothstep(0.36, 0.64, d.y));
+        // Higher threshold -> crisp, distinct fluffy white cumulus clouds with wide sunlit azure sky between them
+        float cov = smoothstep(0.525, 0.595, raw) * band;
+        // Volumetric-feeling sunlit white tops & soft cool-blue-grey bases
+        vec2 sunOff = sunN.xz * 0.09;
+        float rawSun = cumulusDensity(p + sunOff);
+        float topLit = clamp((raw - rawSun) * 4.5 + 0.52 + d.y * 0.65, 0.0, 1.0);
+        vec3 cloudTop = vec3(1.0, 0.996, 0.98);
+        vec3 cloudBase = vec3(0.75, 0.83, 0.92);
+        vec3 cc = mix(cloudBase, cloudTop, smoothstep(0.18, 0.80, topLit));
+        // Bright crisp white cauliflower core
+        cc = mix(cc, cloudTop, smoothstep(0.59, 0.72, raw) * 0.62);
+        // Blend low horizon cloud edges gently into horizon mist
+        cc = mix(uHorizon, cc, smoothstep(0.01, 0.09, d.y));
+        c = mix(c, cc, cov * 0.96);
+        // Warm pale horizon atmospheric haze band
+        c = mix(c, uHorizon, (1.0 - smoothstep(0.0, 0.065, d.y)) * 0.52);
+      }
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `;
   dome.material.needsUpdate = true;
   for (const c of res.clouds || []) c.visible = false;
 }
 
 // ---------- rochers de granite (estran rocheux IGN + pied de côte) ----------
-export function addCoastRocks(scene, track, terrain, max = 3200) {
+export function addCoastRocks(scene, track, terrain, max = 3800) {
   const list = [];
-  for (let tries = 0; tries < max * 30 && list.length < max; tries++) {
+  for (let tries = 0; tries < max * 32 && list.length < max; tries++) {
     const d = rand() * track.length, s0 = sampleAlong(track, d);
-    const off = (rand() - 0.5) * 2 * (40 + rand() * 360);
-    const x = s0.x - s0.tz * off + (rand() - 0.5) * 30, z = s0.z + s0.tx * off + (rand() - 0.5) * 30;
+    const off = (rand() - 0.5) * 2 * (14 + rand() * 320);
+    const x = s0.x - s0.tz * off + (rand() - 0.5) * 24, z = s0.z + s0.tx * off + (rand() - 0.5) * 24;
     const k = terrain.classAt(x, z);
     let ok = k === 3;
-    if (!ok && (k === 0 || k === 2)) { // terre ou sable au contact d'un estran rocheux
-      for (let a = 0; a < 6 && !ok; a++) { const ang = a * 1.047; ok = terrain.classAt(x + Math.cos(ang) * 9, z + Math.sin(ang) * 9) === 3; }
-      if (ok && rand() < 0.5) ok = false;
+    if (!ok && (k === 0 || k === 2 || k === 10 || k === 11)) { // terre, sable ou dune au contact d'un estran rocheux / côte sauvage
+      for (let a = 0; a < 6 && !ok; a++) { const ang = a * 1.047; ok = terrain.classAt(x + Math.cos(ang) * 12, z + Math.sin(ang) * 12) === 3; }
+      if (ok && rand() < 0.38) ok = false;
     }
-    if (!ok || terrain.distTo(x, z) < 7) continue;
-    const big = rand() < 0.18, s = big ? 2.5 + rand() * 4 : 0.6 + rand() * 1.9;
-    const y = Math.max(terrain.heightAt(x, z), terrain.SEA - 1.2) - s * 0.25;
-    list.push({ x, y, z, s, sy: 0.45 + rand() * 0.5, r: rand() * 6.28, t: rand() });
+    if (!ok || terrain.distTo(x, z) < 9.0) continue;
+    const big = rand() < 0.24, s = big ? 2.1 + rand() * 3.3 : 0.75 + rand() * 1.75;
+    const y = Math.max(terrain.heightAt(x, z), terrain.SEA - 1.1) - s * 0.32;
+    list.push({ x, y, z, s, sy: 0.42 + rand() * 0.46, r: rand() * 6.28, t: rand() });
   }
-  const geo = new THREE.DodecahedronGeometry(1, 0), p = geo.attributes.position; // 36 faces : bloc de granit arrondi
+  const geo = new THREE.DodecahedronGeometry(1, 0), p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const v = new THREE.Vector3().fromBufferAttribute(p, i);
-    const f = 0.72 + vnoise(v.x * 2.1 + 5, v.y * 2.3 + v.z * 1.7) * 0.55;
-    p.setXYZ(i, v.x * f * 1.25, v.y * f, v.z * f);
+    const n = 0.80 + 0.32 * vnoise(v.x * 2.1 + 3, v.z * 2.1 + v.y * 1.6);
+    v.multiplyScalar(n); p.setXYZ(i, v.x, v.y, v.z);
   }
   geo.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, flatShading: true });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
-  const A = new THREE.Color(0x9b958a), B = new THREE.Color(0x6a655d), ROSE = new THREE.Color(0xa8857a);
+  // Warm sunlit Atlantic granite & golden-ochre coastal boulders
+  const A = new THREE.Color(0xc4a27b), B = new THREE.Color(0x968574), ROSE = new THREE.Color(0xc59072);
   instChunks(scene, geo, mat, list, (im, i, r) => {
-    q.setFromEuler(e.set(rand() * 0.5, r.r, rand() * 0.5));
+    q.setFromEuler(e.set(rand() * 0.35, r.r, rand() * 0.35));
     im.setMatrixAt(i, m.compose(new THREE.Vector3(r.x, r.y, r.z), q, new THREE.Vector3(r.s, r.s * r.sy, r.s)));
-    col.copy(A).lerp(B, r.t); if (rand() < 0.25) col.lerp(ROSE, 0.35); // granite rosé de la côte sauvage
-    im.setColorAt(i, col.offsetHSL(0, 0, (rand() - 0.5) * 0.06));
+    col.copy(A).lerp(B, r.t); if (rand() < 0.32) col.lerp(ROSE, 0.42);
+    im.setColorAt(i, col.offsetHSL(0, 0, (rand() - 0.5) * 0.07));
   }, false);
   return list.length;
 }
 
-
 // InstancedMesh découpés en carrés de 800 m : le frustum culling écarte ce qui est hors champ (PC faible)
 function instChunks(scene, geo, mat, items, fill, cast = true) {
   const groups = new Map();
-  for (const it of items) { const k = `${Math.floor(it.x / 800)},${Math.floor(it.z / 800)}`; (groups.get(k) || groups.set(k, []).get(k)).push(it); }
+  for (const it of items) { const k = `${Math.floor(it.x / 1200)},${Math.floor(it.z / 1200)}`; (groups.get(k) || groups.set(k, []).get(k)).push(it); }
   const meshes = [];
   for (const list of groups.values()) {
     const im = new THREE.InstancedMesh(geo, mat, list.length);
@@ -604,34 +700,79 @@ export function addCoastBuildings(scene, track, terrain, maxDist = 220) {
 }
 
 
-// v0.5.63: maritime-pine bough card (mockup): branch with needle clusters, alpha cut-out
+// Upgraded maritime-pine bough texture: lush multi-toned sunlit needle clusters (alpha cut-out)
 function pineBoughTexture() {
   let sd = 321; const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
-  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'), w = 256, h = 256;
-  g.clearRect(0, 0, w, h);
-  g.strokeStyle = '#4a3422'; g.lineWidth = 3; g.beginPath(); g.moveTo(128, 256); g.quadraticCurveTo(120, 160, 128, 60); g.stroke();
-  const tuft = (cx, cy, rx, ry) => {
-    for (let k = 0; k < 150; k++) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  // Subtle dark pine interior backing so crowns read solid and lush from eye level
+  const blob = (cx, cy, rx, ry, col) => {
+    g.fillStyle = col; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  };
+  blob(128, 132, 74, 56, '#1e4522');
+  blob(84, 152, 54, 42, '#224d26');
+  blob(174, 150, 54, 42, '#224d26');
+  blob(128, 92, 66, 48, '#2b5f2c');
+  // Branch structure
+  g.strokeStyle = '#5c3c24'; g.lineWidth = 4; g.beginPath(); g.moveTo(128, 246); g.quadraticCurveTo(124, 180, 128, 120); g.stroke();
+  const tuft = (cx, cy, rx, ry, count) => {
+    for (let k = 0; k < count; k++) {
       const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
       const px = cx + Math.cos(a) * rx * rr, py = cy + Math.sin(a) * ry * rr;
-      const dir = -Math.PI / 2 + (rnd() - 0.5) * 2.2 + (px - cx) / rx * 0.8;
-      const l = 7 + rnd() * 9, tone = rnd();
-      g.strokeStyle = tone < 0.35 ? '#1f4524' : tone < 0.7 ? '#2f6331' : tone < 0.9 ? '#4f7d39' : '#72964a';
-      g.lineWidth = 1.7; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(dir) * l, py + Math.sin(dir) * l); g.stroke();
+      const dir = -Math.PI / 2 + (rnd() - 0.5) * 2.4 + (px - cx) / rx * 0.7;
+      const l = 9 + rnd() * 12;
+      // Top of cluster catches warm sunlight, bottom holds rich pine shadow
+      const heightBias = 1.0 - (py / 256);
+      const tone = rnd() * 0.65 + heightBias * 0.45;
+      g.strokeStyle = tone < 0.34 ? '#1b4220' : tone < 0.62 ? '#2f6b30' : tone < 0.84 ? '#4d8738' : '#76a648';
+      g.lineWidth = 2.2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(dir) * l, py + Math.sin(dir) * l); g.stroke();
     }
   };
-  tuft(128, 70, 62, 58); tuft(78, 120, 52, 44); tuft(180, 118, 52, 44); tuft(100, 175, 40, 36); tuft(158, 172, 40, 36); tuft(128, 125, 50, 50);
+  tuft(128, 86, 78, 56, 220);
+  tuft(76, 134, 64, 48, 170);
+  tuft(180, 132, 64, 48, 170);
+  tuft(128, 154, 72, 46, 160);
+  tuft(128, 54, 52, 34, 110);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-// umbrella crown: 4 horizontal-ish bough cards radiating from the trunk top + 2 tilted ones (12 triangles)
+
+// Multi-tier organic umbrella maritime-pine crown: crossed & gently domed bough cards (20 tris, full silhouette from eye level!)
 function pineCrownCards() {
   const parts = [];
-  const card = () => { const g = new THREE.PlaneGeometry(1.0, 1.0); g.translate(0, 0.5, 0); g.rotateX(-Math.PI / 2 + 0.18); return g; };
-  for (let k = 0; k < 4; k++) { const g = card(); g.rotateY(k * Math.PI / 2 + 0.3); g.translate(0, 0.25 + (k % 2) * 0.12, 0); parts.push(g); }
-  for (let k = 0; k < 2; k++) { const g = new THREE.PlaneGeometry(0.8, 0.8); g.rotateY(k * Math.PI / 2 + 0.8); g.translate(0, 0.75, 0); parts.push(g); }
-  let n = 0; const P = [], U = [], I = [];
-  for (const g of parts) { const gg = g.index ? g.toNonIndexed() : g, p = gg.attributes.position, u = gg.attributes.uv; for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); U.push(u.getX(i), u.getY(i)); } }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.computeVertexNormals();
+  const addCard = (w, h, rx, ry, rz, tx, ty, tz) => {
+    const g = new THREE.PlaneGeometry(w, h);
+    g.rotateX(rx); g.rotateY(ry); g.rotateZ(rz); g.translate(tx, ty, tz);
+    parts.push(g);
+  };
+  // Lower spreading umbrella skirt (3 angled outward-tilted cards)
+  for (let k = 0; k < 3; k++) {
+    const a = k * (Math.PI * 2 / 3) + 0.25;
+    addCard(1.30, 0.96, -0.42, a, 0, Math.sin(a) * 0.20, 0.30 + (k % 2) * 0.07, Math.cos(a) * 0.20);
+  }
+  // Mid full billowing crown (3 crossed vertical-ish cards -> full volume from every rider angle)
+  for (let k = 0; k < 3; k++) {
+    const a = k * (Math.PI / 3) + 0.15;
+    addCard(1.42, 1.08, -0.16, a, 0, 0, 0.60 + (k % 2) * 0.07, 0);
+  }
+  // Upper sunlit umbrella cap (1 domed top card)
+  addCard(1.24, 1.24, -Math.PI / 2 + 0.18, 0.5, 0, 0, 0.94, 0);
+
+  const P = [], U = [];
+  for (const g of parts) {
+    const gg = g.index ? g.toNonIndexed() : g, p = gg.attributes.position, u = gg.attributes.uv;
+    for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); U.push(u.getX(i), u.getY(i)); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  geo.computeVertexNormals();
+  // Bias normals softly upward/outward so foliage catches warm sunlight evenly instead of dark flat backface banding
+  const N = geo.attributes.normal;
+  for (let i = 0; i < N.count; i++) {
+    const vx = P[i * 3], vy = P[i * 3 + 1] - 0.35, vz = P[i * 3 + 2];
+    const len = Math.hypot(vx, vy + 0.65, vz) || 1;
+    N.setXYZ(i, vx / len, (vy + 0.65) / len, vz / len);
+  }
   return geo;
 }
 
@@ -644,7 +785,7 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
     const x = s0.x - s0.tz * off, z = s0.z + s0.tx * off;
     const k = terrain.classAt(x, z);
     if (k !== 6 && k !== 9 && !(k === 0 && rand() < 0.03)) continue;
-    if (terrain.distTo(x, z) < 6.5) continue;
+    if (terrain.distTo(x, z) < 7.0) continue;
     if (terrain._onBuilding && terrain._onBuilding(x, z)) continue;
     const y = terrain.heightAt(x, z);
     if (k === 6) pines.push({ x, y, z, s: 0.8 + rand() * 0.6 }); else shrubs.push({ x, y, z, s: 0.7 + rand() * 0.8 });
@@ -656,36 +797,71 @@ export function addCoastVegetation(scene, track, terrain, max = 4500) {
       if (CD[j * CM.nx + i] !== 6 || rand() > 0.55) continue;
       const [x0, z0] = terrain.toXZ(CM.latN - j * CM.step, CM.lonW + i * CM.step), x = x0 + (rand() - 0.5) * 9, z = z0 + (rand() - 0.5) * 12;
       if (!nearWood.has(x, z)) continue; scanned++;
-      const dr = terrain.distNear(x, z, 280); if (dr < 6.5 || dr > 260) continue;
+      const dr = terrain.distNear(x, z, 280); if (dr < 7.0 || dr > 260) continue;
       if (terrain._onBuilding && terrain._onBuilding(x, z)) continue;
       pines.push({ x, y: terrain.heightAt(x, z), z, s: 0.8 + rand() * 0.6 });
     }
     console.log('PHASE veg-ign-wood', (performance.now() - t0).toFixed(0) + 'ms', 'scanned', scanned, 'pines', pines.length); }
-  const trunk = new THREE.CylinderGeometry(0.18, 0.3, 1, 4, 1, true); trunk.translate(0, 0.5, 0);
-  const crown = pineCrownCards();   // v0.5.63: pin parasol en cartes d'aiguilles découpées (alpha), plus de boule
-  const bush = new THREE.IcosahedronGeometry(1, 0); bush.translate(0, 0.6, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 1 });
-  const leafMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
-  const crownMat = new THREE.MeshStandardMaterial({ map: pineBoughTexture(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95 });
+  const trunk = new THREE.CylinderGeometry(0.16, 0.34, 1, 5, 1, true); trunk.translate(0, 0.5, 0);
+  const crown = pineCrownCards();
+  // Organic coastal hedgerow / tamarisk shrub cards (4 intersecting cards = 8 tris vs 20-tri faceted icosahedron)
+  const bush = (() => {
+    const parts = [], w = 1.6, h = 1.25;
+    for (let k = 0; k < 3; k++) {
+      const p = new THREE.PlaneGeometry(w, h);
+      p.translate(0, h * 0.46, 0);
+      p.rotateX(0.14);
+      p.rotateY(k * Math.PI / 3 + 0.2);
+      parts.push(p.toNonIndexed());
+    }
+    const cap = new THREE.PlaneGeometry(w * 0.88, w * 0.82);
+    cap.rotateX(-Math.PI / 2 + 0.18);
+    cap.translate(0, h * 0.48, 0);
+    parts.push(cap.toNonIndexed());
+    const P = [], U = [], N = [];
+    for (const p of parts) { const a = p.attributes.position, u = p.attributes.uv; for (let i = 0; i < a.count; i++) { P.push(a.getX(i), a.getY(i), a.getZ(i)); U.push(u.getX(i), u.getY(i)); N.push(0, 1, 0); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    return g;
+  })();
+  const shrubTex = (() => {
+    let sd = 331; const r = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+    const W = 256, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    g.fillStyle = 'rgba(78,108,52,0)'; g.fillRect(0, 0, W, H);
+    // layered feathery coastal foliage sprigs forming an irregular natural bush silhouette
+    for (let k = 0; k < 95; k++) {
+      const a = r() * Math.PI * 2, d = Math.pow(r(), 0.65);
+      const cx = W * 0.5 + Math.cos(a) * W * 0.36 * d;
+      const cy = H * 0.62 + Math.sin(a) * H * 0.34 * d - (1 - d) * 14;
+      if (cy > H - 4 || cy < 16) continue;
+      const rx = 10 + r() * 14, ry = 7 + r() * 10;
+      const top = 1 - Math.max(0, Math.min(1, cy / H));
+      const c = top > 0.58 ? (r() < 0.5 ? '#6d9148' : '#80a357') : top > 0.35 ? '#527437' : '#3a5727';
+      g.fillStyle = c; g.beginPath(); g.ellipse(cx, cy, rx, ry, a + (r() - 0.5), 0, Math.PI * 2); g.fill();
+    }
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.premultiplyAlpha = false; return t;
+  })();
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5036, roughness: 0.95 });
+  const leafMat = new THREE.MeshStandardMaterial({ map: shrubTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.92 });
+  const crownMat = new THREE.MeshStandardMaterial({ map: pineBoughTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.88 });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
-  pines.forEach((p) => { p.h = 8 + rand() * 6; p.tx = (rand() - 0.5) * 0.12; p.tz = (rand() - 0.5) * 0.12; p.r = rand() * 6; p.c = (rand() - 0.5) * 0.08; });
+  pines.forEach((p) => { p.h = 7.5 + rand() * 5.5; p.tx = (rand() - 0.5) * 0.14; p.tz = (rand() - 0.5) * 0.14; p.r = rand() * 6; p.c = (rand() - 0.5) * 0.08; });
   const vegT = instChunks(scene, trunk, trunkMat, pines, (im, i, p) => {
     q.setFromEuler(e.set(p.tx, 0, p.tz));
-    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.2, p.z), q, new THREE.Vector3(p.s, p.h * p.s, p.s)));
-  });
+    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.25, p.z), q, new THREE.Vector3(p.s, p.h * p.s, p.s)));
+  }, false);
   const vegC = instChunks(scene, crown, crownMat, pines, (im, i, p) => {
-    q.setFromEuler(e.set(0, p.r, 0));
-    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y + (p.h - 1.6) * p.s, p.z), q, new THREE.Vector3(4.4 * p.s, 3.4 * p.s, 4.4 * p.s)));
-    im.setColorAt(i, c.setHex(0x2f5a2a).offsetHSL(0, 0, p.c));
-  });
+    q.setFromEuler(e.set(p.tx * 0.4, p.r, p.tz * 0.4));
+    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y + (p.h - 2.6) * p.s, p.z), q, new THREE.Vector3(5.2 * p.s, 4.2 * p.s, 5.2 * p.s)));
+    // Light warm tint so the lush sunlit pine needle texture shines cleanly instead of multiplying to black
+    im.setColorAt(i, c.setHex(0xebf4dc).offsetHSL((rand() - 0.5) * 0.03, 0, p.c));
+  }, false);
   const vegB = instChunks(scene, bush, leafMat, shrubs, (im, i, p) => {
     q.setFromEuler(e.set(0, rand() * 6, 0));
-    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.3, p.z), q, new THREE.Vector3(2.2 * p.s, 1.8 * p.s, 2 * p.s)));
-    im.setColorAt(i, c.setHex(rand() < 0.3 ? 0x7f9a5a : 0x4c7a3c).offsetHSL(0, 0, (rand() - 0.5) * 0.08));
-  });
-  // perf : troncs < 500 m, houppiers / arbustes < 2,5 km ; ombres des seuls lots proches
-  const all = [...vegT.map((m) => [m, 500]), ...vegC.map((m) => [m, 2500]), ...vegB.map((m) => [m, 1200])];
-  const update = (cam) => { for (const [m, D] of all) { const c = m.boundingSphere.center, r = m.boundingSphere.radius; const d = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) - r; m.visible = d < D; m.castShadow = d < 60; } };
+    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y - 0.14, p.z), q, new THREE.Vector3(1.55 * p.s, 1.25 * p.s, 1.55 * p.s)));
+    im.setColorAt(i, c.setHex(rand() < 0.4 ? 0xdbe6c8 : 0xc6d8b4).offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.08));
+  }, false);
+  const all = [...vegT.map((m) => [m, 550]), ...vegC.map((m) => [m, 2500]), ...vegB.map((m) => [m, 1200])];
+  const update = (cam) => { for (const [m, D] of all) { const c = m.boundingSphere.center, r = m.boundingSphere.radius; const d = Math.hypot(c.x - cam.position.x, c.z - cam.position.z) - r; m.visible = d < D; } };
   return { pines: pines.length, shrubs: shrubs.length, update };
 }
 

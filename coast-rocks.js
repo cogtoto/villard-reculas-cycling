@@ -78,34 +78,64 @@ function sculptBlock(sd, detail, S, opt = {}) {
 function buildShape(kind, sd, detail) {
   seed = sd * 31 + 7;
   const parts = [], M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  const add = (S, pos, rotY, opt) => {
+  // v0.5.69 : chaque bloc est d'abord sculpté et orienté à l'origine (boîte englobante réelle),
+  // puis posé : au sol (fond enfoncé) ou empilé (assis DANS le sommet réel du bloc porteur, jamais en surplomb).
+  const make = (S, rotY, opt) => {
     const g = sculptBlock(Math.floor(rand() * 1e6) + 1, detail, S, opt);
-    g.applyMatrix4(M.compose(new THREE.Vector3(...pos), q.setFromEuler(e.set((rand() - 0.5) * 0.2, rotY, (rand() - 0.5) * 0.2)), new THREE.Vector3(1, 1, 1)));
-    parts.push(g);
+    g.applyMatrix4(M.compose(new THREE.Vector3(), q.setFromEuler(e.set((rand() - 0.5) * 0.2, rotY, (rand() - 0.5) * 0.2)), new THREE.Vector3(1, 1, 1)));
+    g.computeBoundingBox(); return g;
+  };
+  const put = (g, x, y, z) => { g.translate(x, y, z); g.computeBoundingBox(); parts.push(g); return g; };
+  // bloc au sol : le fond descend au moins de sink × sa hauteur sous le plan du sol local (y = 0)
+  const add = (S, pos, rotY, opt, sink = 0.12) => {
+    const g = make(S, rotY, opt), bb = g.boundingBox, H = bb.max.y - bb.min.y;
+    return put(g, pos[0], Math.min(pos[1], -sink * H - bb.min.y), pos[2]);
+  };
+  // bloc empilé sur un ou plusieurs porteurs : empreinte contenue dans le sommet réel des porteurs,
+  // fond enfoncé de sink (≥ 35 %) de sa hauteur sous la surface la plus haute du porteur sous son empreinte.
+  const stack = (S, sup, ox, oz, rotY, opt, sink = 0.38) => {
+    const g = make(S, rotY, opt);
+    let topY = -1e9; for (const s of sup) topY = Math.max(topY, s.boundingBox.max.y);
+    let ax0 = 1e9, ax1 = -1e9, az0 = 1e9, az1 = -1e9;   // empreinte du sommet des porteurs (sommets dans le tiers supérieur)
+    for (const s of sup) { const p = s.attributes.position, sh = s.boundingBox.max.y - s.boundingBox.min.y;
+      for (let i = 0; i < p.count; i++) if (p.getY(i) > s.boundingBox.max.y - sh * 0.3) { const x = p.getX(i), z = p.getZ(i); ax0 = Math.min(ax0, x); ax1 = Math.max(ax1, x); az0 = Math.min(az0, z); az1 = Math.max(az1, z); } }
+    let bb = g.boundingBox; const hx = (bb.max.x - bb.min.x) / 2, hz = (bb.max.z - bb.min.z) / 2;
+    const k = Math.min(1, 0.8 * (ax1 - ax0) / (2 * hx), 0.8 * (az1 - az0) / (2 * hz));   // jamais plus large que 80 % du sommet porteur
+    if (k < 1) { g.scale(k, k, k); g.computeBoundingBox(); bb = g.boundingBox; }
+    const bx = (bb.max.x + bb.min.x) / 2, bz = (bb.max.z + bb.min.z) / 2, ex = (bb.max.x - bb.min.x) / 2, ez = (bb.max.z - bb.min.z) / 2;
+    const cl = (v, a, b) => (a > b ? (a + b) / 2 : Math.max(a, Math.min(b, v)));
+    const cx = cl((ax0 + ax1) / 2 + ox, ax0 + ex * 1.1, ax1 - ex * 1.1), cz = cl((az0 + az1) / 2 + oz, az0 + ez * 1.1, az1 - ez * 1.1);
+    let sy = -1e9;   // surface la plus haute du porteur sous l'empreinte du bloc
+    for (const s of sup) { const p = s.attributes.position;
+      for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i) - cx) < ex && Math.abs(p.getZ(i) - cz) < ez) sy = Math.max(sy, p.getY(i)); }
+    if (sy < -1e8) sy = topY;
+    const H = bb.max.y - bb.min.y;
+    return put(g, cx - bx, sy - sink * H - bb.min.y, cz - bz);
   };
   if (kind === 'boulder') add([0.55, 0.42, 0.5], [0, 0, 0], rand() * 6);
   else if (kind === 'slab') {
     add([0.7, 0.16, 0.55], [0, 0, 0], 0, { pw: 4, flatTop: 0.35, cuts: 2, sheets: 3 });
     if (rand() < 0.7) add([0.32, 0.13, 0.3], [0.35 + rand() * 0.2, 0.03, (rand() - 0.5) * 0.5], rand() * 6, { pw: 4, flatTop: 0.3, cuts: 2 });
   } else if (kind === 'tor') {
-    add([0.55, 0.36, 0.48], [0, 0, 0], rand() * 6);
-    add([0.42, 0.3, 0.38], [(rand() - 0.5) * 0.15, 0.55, (rand() - 0.5) * 0.15], rand() * 6);
-    if (rand() < 0.6) add([0.28, 0.22, 0.26], [(rand() - 0.5) * 0.15, 0.98, (rand() - 0.5) * 0.12], rand() * 6);
+    const b0 = add([0.55, 0.36, 0.48], [0, 0, 0], rand() * 6);
+    const b1 = stack([0.42, 0.3, 0.38], [b0], (rand() - 0.5) * 0.15, (rand() - 0.5) * 0.15, rand() * 6);
+    if (rand() < 0.6) stack([0.28, 0.22, 0.26], [b1], (rand() - 0.5) * 0.15, (rand() - 0.5) * 0.12, rand() * 6);
     add([0.3, 0.25, 0.3], [0.55, -0.12, 0.2], rand() * 6);
   } else if (kind === 'massif') {   // amas de boules de granite entassées (Côte Sauvage) : socle large, blocs empilés, sommet arrondi
-    const nb = 3 + Math.floor(rand() * 2);
+    const nb = 3 + Math.floor(rand() * 2), base = [], mids = [];
     for (let i = 0; i < nb; i++) { const a = (i / nb) * 6.28 + rand() * 0.8, r = 0.22 + rand() * 0.12, s = 0.3 + rand() * 0.1;
-      add([s * 1.1, s * (0.7 + rand() * 0.25), s], [Math.cos(a) * r, 0.05, Math.sin(a) * r], rand() * 6, { pw: 3.2 + rand(), sheets: 4, cuts: 4 }); }
+      base.push(add([s * 1.1, s * (0.7 + rand() * 0.25), s], [Math.cos(a) * r, 0.05, Math.sin(a) * r], rand() * 6, { pw: 3.2 + rand(), sheets: 4, cuts: 4 })); }
     const nm = 2 + Math.floor(rand() * 2);
     for (let i = 0; i < nm; i++) { const a = rand() * 6.28, r = 0.08 + rand() * 0.12, s = 0.24 + rand() * 0.08;
-      add([s * 1.05, s * (0.75 + rand() * 0.2), s], [Math.cos(a) * r, 0.33 + rand() * 0.06, Math.sin(a) * r], rand() * 6, { pw: 3 + rand(), cuts: 4 }); }
-    if (rand() < 0.75) add([0.17, 0.15, 0.16], [(rand() - 0.5) * 0.15, 0.6, (rand() - 0.5) * 0.15], rand() * 6, { pw: 3, cuts: 3 });
+      const S = [s * 1.05, s * (0.75 + rand() * 0.2), s]; rand();
+      mids.push(stack(S, base, Math.cos(a) * r, Math.sin(a) * r, rand() * 6, { pw: 3 + rand(), cuts: 4 })); }
+    if (rand() < 0.75) { const ox = (rand() - 0.5) * 0.15; stack([0.17, 0.15, 0.16], mids, ox, (rand() - 0.5) * 0.15, rand() * 6, { pw: 3, cuts: 3 }); }
     for (let i = 0; i < 3; i++) { const a = rand() * 6.28; add([0.14, 0.1, 0.13], [Math.cos(a) * 0.5, -0.02, Math.sin(a) * 0.45], rand() * 6); }
   } else if (kind === 'cliff') {     // falaise basse : x le long du rivage, +z vers la mer, sommet ≈ y 1
     let x = -0.5;
     while (x < 0.45) {
       const w = 0.09 + rand() * 0.08, h = 0.3 + rand() * 0.25, zb = -0.08 + (rand() - 0.5) * 0.22; x += w;
-      add([w * 1.1, h, 0.3 + rand() * 0.08], [x, h * 0.75, zb - 0.14], (rand() - 0.5) * 0.5, { pw: 2.8 + rand() * 1.4, cuts: 4, sheets: 5 + rand() * 3, flatTop: 0.5 });
+      add([w * 1.1, h, 0.3 + rand() * 0.08], [x, 1e9, zb - 0.14], (rand() - 0.5) * 0.5, { pw: 2.8 + rand() * 1.4, cuts: 4, sheets: 5 + rand() * 3, flatTop: 0.5 });
       if (rand() < 0.6) add([0.08 + rand() * 0.06, 0.1 + rand() * 0.1, 0.1 + rand() * 0.05], [x + (rand() - 0.5) * 0.1, 0.05, 0.22 + rand() * 0.18], rand() * 6, { pw: 3 });
       x += w * (0.55 + rand() * 0.4);
     }
@@ -122,7 +152,7 @@ function buildShape(kind, sd, detail) {
   return g;
 }
 
-function graniteMaterial(SEA, cliff = false) {
+export function graniteMaterial(SEA, cliff = false) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, flatShading: true });
   m.customProgramCacheKey = () => (cliff ? 'granite-cliff' : 'granite');   // (c3 : sans clé, falaise et rochers partageaient le même programme)
   m.onBeforeCompile = (sh) => {
@@ -268,6 +298,26 @@ export function addGraniteCoast(scene, track, terrain, opts = {}) {
     it.m = new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z), q.clone(), new THREE.Vector3(it.sx, it.sy, it.sz));
     it.c = col.copy(tint[Math.floor(rand() * 5)]).multiplyScalar(0.92 + rand() * 0.14).clone();
   }
+  // v0.5.69 : assise des blocs de base sur le terrain réel — tous les sommets du dessous (plaque d'appui,
+  // inclinaison et rotation comprises) doivent passer sous le terrain le plus bas sous l'empreinte : aucun
+  // bloc ne flotte sur une pente. (Sous l'eau profonde on s'arrête à SEA − 2 m, invisible.)
+  const footCache = new Map(), wv = new THREE.Vector3();
+  const footOf = (kind, v) => { const k = kind + v; if (footCache.has(k)) return footCache.get(k);
+    const g = shapes[kind][v].near; g.computeBoundingBox(); const bb = g.boundingBox, p = g.attributes.position, H = bb.max.y - bb.min.y, out = [];
+    const ext = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z);
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < bb.min.y + H * 0.14) out.push(new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)));
+    // + 4 coins de l'empreinte au niveau du fond
+    for (const [sx, sz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) out.push(new THREE.Vector3(bb.min.x + (bb.max.x - bb.min.x) * (0.15 + 0.7 * sx), bb.min.y + H * 0.05, bb.min.z + (bb.max.z - bb.min.z) * (0.15 + 0.7 * sz)));
+    const step = Math.max(1, Math.floor(out.length / 48)), f = { pts: out.filter((_, i) => i % step === 0 || i >= out.length - 4), H, ext };
+    footCache.set(k, f); return f; };
+  let reseated = 0;
+  for (const it of items) {
+    const f = footOf(it.kind, it.v); let drop = -1e9;
+    for (const v of f.pts) { wv.copy(v).applyMatrix4(it.m); drop = Math.max(drop, wv.y - Math.max(T.heightAt(wv.x, wv.z), SEA - 2.0)); }
+    drop += f.H * it.sy * 0.06;                     // fond franchement enfoncé (≥ 6 % de la hauteur sous le point le plus bas)
+    if (drop > 0) { it.y -= drop; it.m.elements[13] -= drop; reseated++; }
+  }
+  console.log('PHASE granite-reseat', reseated, '/', items.length);
   let calls = 0;
   const C = 600, chunks = new Map();
   for (const it of items) { if (it.small) continue; const k = `${Math.floor(it.x / C)},${Math.floor(it.z / C)}`; if (!chunks.has(k)) chunks.set(k, { cx: (Math.floor(it.x / C) + 0.5) * C, cz: (Math.floor(it.z / C) + 0.5) * C, big: [], small: [] }); chunks.get(k)[['massif', 'cliff', 'slab', 'tor'].includes(it.kind) ? 'big' : 'small'].push(it); }

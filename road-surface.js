@@ -87,13 +87,14 @@ export function makeShoulderTexture(widthM, lenM, underM, uphill = false, colors
     const n1 = pfbm(x / W * 5 + (uphill ? 40 : 0), nyv * 3, PY * 3, 3);
     const n2 = pfbm(x / W * 22, nyv * 9, PY * 9, 2);
     const n3 = pnoise(x / W * 60, nyv * 30, PY * 30);
-    const gravelEnd = (uphill ? 0.6 : 0.35) + (n1 - 0.5) * 0.6 + (n3 - 0.5) * 0.25; // gravel band ~0.1–0.8 m
+    const gravelEnd = (colors.gravelW || 0) + (uphill ? 0.6 : 0.35) + (n1 - 0.5) * 0.6 + (n3 - 0.5) * 0.25; // gravel band ~0.1–0.8 m
     const grassFull = gravelEnd + 0.35 + n2 * 0.3;
     const sp = Math.random();
     let c;
     if (m < gravelEnd && !(n2 > 0.68 && m > 0.1)) {
       const t = Math.max(0, m / Math.max(0.05, gravelEnd));
       c = gravel.map((v, k) => v * (1 - t * 0.4) + dirt[k] * t * 0.4 + (sp - 0.5) * 34 + (sp > 0.95 ? 30 : 0));
+      if (colors.gravelW) { const rut = Math.exp(-Math.pow((m - gravelEnd * 0.45) / 0.18, 2)) * (0.6 + 0.4 * n1); c = c.map((v) => v * (1 - rut * 0.16) + (n2 - 0.5) * 14); } // v2: faint rut + grain
     } else {
       const t = Math.min(1, (m - gravelEnd) / Math.max(0.05, grassFull - gravelEnd));
       const blade = (Math.random() - 0.5) * 30 + (n2 - 0.5) * 30;

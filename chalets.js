@@ -110,7 +110,8 @@ export function createChaletGeometry(variant) {
   const parts = { stone: [], wood: [], roof: [], windows: [] };
   const plinth = 0.35;
 
-  // Stone plinth + ground floor + corner quoins
+  // Deep hillside foundation skirt + stone/plaster plinth + ground floor + corner quoins
+  parts.stone.push(box(W + 0.35, 4.4, D + 0.35, 0, -2.15, 0));
   parts.stone.push(box(W + 0.45, plinth, D + 0.45, 0, plinth / 2, 0));
   parts.stone.push(box(W, baseH, D, 0, plinth + baseH / 2, 0));
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
@@ -388,8 +389,10 @@ export function planVillageFromIGN(track, terrain, buildings, { rng = rand } = {
     return true;
   };
 
+  const heroXZ = toXZ(45.092266, 6.034288);
   for (const b of buildings) {
     const xz = toXZ(b.lat, b.lon);
+    if ((xz[0] - heroXZ[0]) ** 2 + (xz[1] - heroXZ[1]) ** 2 < 21 * 21) continue;
     let x = xz[0], z = xz[1];
     const picked = pickFor(b.len, b.wid);
     let rot = (b.angDeg * Math.PI) / 180;
@@ -579,7 +582,7 @@ export function addChalets(scene, track, terrain, opts = {}) {
     stone: new THREE.MeshStandardMaterial({
       map: stoneTex(),
       roughness: 0.9,
-      color: 0xf5f0e8
+      color: 0xe2cfb2
     }),
     wood: new THREE.MeshStandardMaterial({
       map: woodTex(),
@@ -591,17 +594,17 @@ export function addChalets(scene, track, terrain, opts = {}) {
       color: 0x2a2a2c
     }),
     windows: new THREE.MeshStandardMaterial({
-      color: 0x1a2530,
-      roughness: 0.3,
-      metalness: 0.1
+      color: 0x3b5873,
+      roughness: 0.22,
+      metalness: 0.28
     })
   };
 
   const woodTints = [
-    new THREE.Color(0xd4a76a),
-    new THREE.Color(0xb8956a),
-    new THREE.Color(0x9d7a4a),
-    new THREE.Color(0x8a6a3a)
+    new THREE.Color(0xe5a85f),
+    new THREE.Color(0xd49450),
+    new THREE.Color(0xbe7e42),
+    new THREE.Color(0xa66d3b)
   ];
   const roofTints = [
     new THREE.Color(0x3a3a3c),

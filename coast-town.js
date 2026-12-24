@@ -5,10 +5,14 @@ import { inSeafrontStrip } from './coast-seaview.js';
 // Murs : un seul matériau instancié ; style par instance (attribut aStyle) -> enduit blanc/crème à volets, granit appareillé,
 // colombages anglo-normands (La Baule), immeubles, entrepôt (criée), église. Fenêtres / volets / portes procéduraux en shader.
 import * as THREE from 'three';
+import { addCoastChurches, churchFrames, churchClaim } from './coast-churches.js';
+import { addLaBauleHermitage, hermitageClaim } from './coast-hermitage.js';
+import { addChapelleSainteAnne, sainteAnneClaim } from './coast-sainte-anne.js';
 import { inPort } from './coast-seaside.js';
 import { makeRoofGeometry } from './decor.js';
 import { bakeMerged, withNearCollapse, nearUniforms } from './lod-ring.js';
 import { nearTrackCells } from './coast.js';
+import { takeCroisicCriee, addCroisicPort, addCroisicHarborBoats } from './croisic-port.js';
 
 let seed = 99;
 const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -120,7 +124,7 @@ function chunked(scene, baseGeo, mat, items, fill, opts = {}) {
   const mats = new Array(items.length), cols = new Array(items.length);
   const fake = { setMatrixAt: (i, m) => { mats[i] = m.clone(); }, setColorAt: (i, c) => { cols[i] = c.clone(); } };
   items.forEach((it, i) => fill(fake, i, it));
-  REG.push({ geo: baseGeo, mat, items, mats, cols, styles: opts.styleOf ? items.map(opts.styleOf) : null, cast: opts.cast !== false, far: opts.far !== false });
+  REG.push({ geo: baseGeo, farGeo: opts.farGeo, mat, items, mats, cols, styles: opts.styleOf ? items.map(opts.styleOf) : null, cast: opts.cast !== false, far: opts.far !== false });
   return 0;
 }
 
@@ -132,7 +136,7 @@ function buildRing(scene, NEAR_R = 350) {
   REG.forEach((R, ri) => { if (!R.far) return; R.mats.forEach((m, i) => { const k = `${Math.floor(m.elements[12] / C)},${Math.floor(m.elements[14] / C)}`; (chunks.get(k) || chunks.set(k, []).get(k)).push([ri, i]); }); });
   const far = [];
   for (const [k, list] of chunks) {
-    const geo = bakeMerged(list, ([ri]) => REG[ri].geo, ([ri, i]) => REG[ri].mats[i], ([ri, i]) => REG[ri].cols[i] || new THREE.Color(1, 1, 1));
+    const geo = bakeMerged(list, ([ri]) => REG[ri].farGeo || REG[ri].geo, ([ri, i]) => REG[ri].mats[i], ([ri, i]) => REG[ri].cols[i] || new THREE.Color(1, 1, 1));
     const mesh = new THREE.Mesh(geo, farMat); mesh.receiveShadow = true; mesh.userData.cat = 'town'; scene.add(mesh); calls++;
     const [a, b] = k.split(',').map(Number); far.push({ mesh, cx: (a + 0.5) * C, cz: (b + 0.5) * C });
   }
@@ -174,33 +178,92 @@ function buildRing(scene, NEAR_R = 350) {
   return { update, calls, farChunks: far.length };
 }
 
-function boatGeometry(sail) {
-  // coque effilée (longueur x), pont, + cabine ou mât
-  const L = 1, B = 0.34, D = 0.16, sec = [[-0.5, 0.75, 0.9], [-0.25, 1, 1], [0.15, 0.95, 1], [0.38, 0.6, 0.85], [0.5, 0.02, 0.7]];
-  const pos = [], idx = [];
-  sec.forEach(([x, w, d]) => { pos.push(x, D * 0.6, -B / 2 * w, x, D * 0.6, B / 2 * w, x, -D * d * 0.6, -B / 2 * w * 0.45, x, -D * d * 0.6, B / 2 * w * 0.45); });
-  for (let i = 0; i < sec.length - 1; i++) { const a = i * 4, b = a + 4;
-    idx.push(a, b, b + 2, a, b + 2, a + 2, a + 1, a + 3, b + 3, a + 1, b + 3, b + 1, a + 2, b + 2, b + 3, a + 2, b + 3, a + 3, a, a + 1, b + 1, a, b + 1, b); }
-  idx.push(0, 2, 3, 0, 3, 1);
-  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g = g.toNonIndexed(); g.computeVertexNormals();
-  // blanc ACES (exposure 1.15) : albédo ~0.82, ni gris ni brûlé ; fond de coque à peine plus soutenu
-  const W = [0.84, 0.83, 0.80], Wd = [0.78, 0.77, 0.74];
-  const cols = []; const nP = g.attributes.position.count; for (let i = 0; i < nP; i++) { const y = g.attributes.position.getY(i); cols.push(...(y < -D * 0.2 ? Wd : W)); }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-  const parts = [g];
-  const add = (geo, c, x, y, z) => { geo.translate(x, y, z); const n = geo.attributes.position.count; geo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n).fill(0).flatMap(() => c), 3)); parts.push(geo.toNonIndexed ? geo.index ? geo.toNonIndexed() : geo : geo); };
-  if (sail) {
-    add(new THREE.CylinderGeometry(0.006, 0.009, 1.35, 4, 1), [0.72, 0.72, 0.70], 0.05, D * 0.6 + 0.67, 0); // mât aluminium
-    add(new THREE.CylinderGeometry(0.006, 0.006, 0.45, 4, 1).rotateZ(Math.PI / 2), [0.32, 0.28, 0.22], -0.17, D * 0.6 + 0.14, 0); // bôme
-    add(new THREE.BoxGeometry(0.26, 0.07, 0.2), [0.84, 0.83, 0.80], -0.05, D * 0.6 + 0.035, 0);
-  } else {
-    add(new THREE.BoxGeometry(0.24, 0.16, 0.22), [0.84, 0.83, 0.80], -0.05, D * 0.6 + 0.08, 0);
-    add(new THREE.BoxGeometry(0.2, 0.02, 0.24), [0.80, 0.79, 0.76], -0.05, D * 0.6 + 0.17, 0);
+// ---- Bateaux « Wild Isles » : archétypes low-poly à couleurs par sommet (1 InstancedMesh par archétype, lointain fusionné)
+function hullParts(secs, levels, deckCol, deckY) {
+  // secs : [x, demi-largeur] de la poupe (x<0) à l'étrave ; levels : [y, facteur largeur, couleur de la bande sous ce niveau]
+  const pos = [], col = [];
+  const P = (s, l, side) => [secs[s][0] + (l === levels.length - 1 ? 0 : 0) , levels[l][0], side * secs[s][1] * levels[l][1]];
+  const quad = (a, b, c, d, cc) => { for (const v of [a, b, c, a, c, d]) { pos.push(...v); col.push(...cc); } };
+  for (let s = 0; s < secs.length - 1; s++) for (let l = 0; l < levels.length - 1; l++) {
+    const cc = levels[l + 1][2];
+    for (const side of [-1, 1]) quad(P(s, l, side), P(s + 1, l, side), P(s + 1, l + 1, side), P(s, l + 1, side), cc);
   }
-  const out = mergeSimple(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
-  out.computeVertexNormals();
-  return out;
+  for (let l = 0; l < levels.length - 1; l++) quad(P(0, l, -1), P(0, l, 1), P(0, l + 1, 1), P(0, l + 1, -1), levels[l + 1][2]); // tableau arrière
+  for (let s = 0; s < secs.length - 1; s++) quad([secs[s][0], deckY, -secs[s][1]], [secs[s][0], deckY, secs[s][1]], [secs[s + 1][0], deckY, secs[s + 1][1]], [secs[s + 1][0], deckY, -secs[s + 1][1]], deckCol);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
 }
+function colored(geo, c) { geo = geo.index ? geo.toNonIndexed() : geo; const n = geo.attributes.position.count; geo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n).fill(0).flatMap(() => c), 3)); return geo; }
+function rod(a, b, r, c, seg = 3) {   // fil / tube fin entre deux points
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), len = d.length();
+  const g = new THREE.CylinderGeometry(r, r, len, seg, 1); g.translate(0, len / 2, 0);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); g.translate(A.x, A.y, A.z);
+  return colored(g, c);
+}
+const box = (w, h, d, c, x, y, z) => colored(new THREE.BoxGeometry(w, h, d).translate(x, y, z), c);
+const BW = [0.86, 0.85, 0.82], NAVY = [0.10, 0.16, 0.32], SLATE = [0.20, 0.30, 0.46], DARK = [0.09, 0.10, 0.12], GLASS = [0.06, 0.08, 0.11],
+  TEAK = [0.55, 0.40, 0.25], DECK = [0.78, 0.76, 0.71], METAL = [0.80, 0.80, 0.78], RIG = [0.22, 0.22, 0.24], ANTIF = [0.42, 0.14, 0.12];
+function finish(parts) { const out = mergeSimple(parts.map((p) => (p.index ? p.toNonIndexed() : p))); out.computeVertexNormals(); return out; }
+export function boatArchetype(kind, far = false) {
+  const parts = [];
+  if (kind === 'sail') {   // voilier au mouillage : coque blanche effilée, liseré marine, cabine à hublots sombres, mât + bôme + taud, gréement fin
+    const secs = [[-0.5, 0.135], [-0.36, 0.165], [-0.15, 0.172], [0.08, 0.162], [0.26, 0.125], [0.4, 0.07], [0.5, 0.004]];
+    const lv = [[0.095, 1, BW], [0.078, 0.99, BW], [0.062, 0.97, NAVY], [0.012, 0.88, BW], [-0.008, 0.84, DARK], [-0.06, 0.42, DARK]];
+    parts.push(hullParts(secs, far ? [lv[0], lv[2], lv[3], lv[5]] : lv, DECK, 0.095));
+    parts.push(box(0.34, 0.055, 0.2, BW, -0.02, 0.122, 0));                          // rouf
+    parts.push(box(0.3, 0.012, 0.16, BW, -0.02, 0.154, 0));
+    if (!far) {
+      parts.push(box(0.22, 0.02, 0.204, GLASS, -0.01, 0.128, 0));                     // vitrages latéraux teintés
+      parts.push(box(0.16, 0.012, 0.19, DARK, -0.3, 0.092, 0));                       // cockpit en creux
+      parts.push(box(0.012, 0.03, 0.2, BW, -0.22, 0.11, 0));                          // hiloire
+    }
+    parts.push(rod([0.05, 0.095, 0], [0.05, 1.44, 0], 0.0065, METAL, far ? 3 : 4));  // mât
+    parts.push(rod([0.05, 0.235, 0], [-0.4, 0.235, 0], 0.005, METAL, 3));            // bôme
+    parts.push(colored(new THREE.CylinderGeometry(0.019, 0.016, 0.4, far ? 4 : 6, 1).rotateZ(Math.PI / 2).translate(-0.17, 0.262, 0), [0.93, 0.92, 0.88])); // taud de grand-voile
+    if (!far) {
+      parts.push(rod([0.05, 1.42, 0], [0.49, 0.1, 0], 0.0022, RIG));                   // étai
+      parts.push(rod([0.05, 1.3, 0], [0.02, 0.095, 0.16], 0.0018, RIG));               // haubans
+      parts.push(rod([0.05, 1.3, 0], [0.02, 0.095, -0.16], 0.0018, RIG));
+      parts.push(rod([0.05, 1.44, 0], [-0.49, 0.1, 0], 0.0018, RIG));                  // pataras
+      parts.push(rod([0.08, 0.3, -0.12], [0.08, 0.3, 0.12], 0.003, METAL).rotateY(0)); // barres de flèche (petites)
+    }
+  } else if (kind === 'fishA' || kind === 'fishB') {   // chalutier / ligneur breton : franc-bord haut, timonerie, mât court
+    const hullC = kind === 'fishA' ? [0.10, 0.20, 0.42] : [0.66, 0.30, 0.18], rail = kind === 'fishA' ? [0.86, 0.85, 0.80] : [0.56, 0.40, 0.24];
+    const cabC = kind === 'fishA' ? [0.88, 0.87, 0.83] : [0.84, 0.80, 0.70], roofC = kind === 'fishA' ? [0.62, 0.18, 0.14] : [0.16, 0.22, 0.38];
+    const secs = [[-0.5, 0.17], [-0.3, 0.2], [0, 0.205], [0.22, 0.18], [0.38, 0.12], [0.5, 0.02]];
+    const lv = [[0.15, 1.02, rail], [0.125, 1, rail], [0.02, 0.9, hullC], [-0.005, 0.86, [0.9, 0.88, 0.82]], [-0.03, 0.8, ANTIF], [-0.08, 0.45, ANTIF]];
+    parts.push(hullParts(secs, far ? [lv[0], lv[2], lv[4], lv[5]] : lv, [0.5, 0.45, 0.38], 0.12));
+    parts.push(box(0.17, 0.13, 0.22, cabC, -0.2, 0.185, 0));                          // timonerie
+    parts.push(box(0.2, 0.02, 0.25, roofC, -0.2, 0.26, 0));
+    if (!far) {
+      parts.push(box(0.12, 0.04, 0.224, GLASS, -0.19, 0.215, 0));                     // vitres
+      parts.push(box(0.02, 0.04, 0.16, GLASS, -0.115, 0.215, 0));
+      parts.push(box(0.1, 0.035, 0.16, [0.3, 0.28, 0.26], 0.15, 0.14, 0));            // panneau de cale
+      parts.push(rod([-0.28, 0.12, -0.15], [-0.28, 0.38, -0.12], 0.007, [0.3, 0.3, 0.3]));   // portique arrière
+      parts.push(rod([-0.28, 0.12, 0.15], [-0.28, 0.38, 0.12], 0.007, [0.3, 0.3, 0.3]));
+      parts.push(rod([-0.28, 0.38, -0.12], [-0.28, 0.38, 0.12], 0.007, [0.3, 0.3, 0.3]));
+      parts.push(rod([0.22, 0.6, 0], [0.49, 0.15, 0], 0.002, RIG));
+      parts.push(rod([-0.2, 0.27, 0], [-0.2, 0.36, 0], 0.004, METAL));                 // antenne
+    }
+    parts.push(rod([0.22, 0.12, 0], [0.22, 0.62, 0], 0.008, TEAK, far ? 3 : 4));      // mât court
+    parts.push(rod([0.22, 0.3, 0], [0.02, 0.22, 0], 0.005, TEAK, 3));                 // bôme / mât de charge
+  } else {   // vedette / cabin-cruiser blanche à boiseries
+    const secs = [[-0.5, 0.15], [-0.3, 0.175], [0, 0.18], [0.2, 0.16], [0.36, 0.11], [0.5, 0.01]];
+    const lv = [[0.1, 1, BW], [0.085, 0.99, TEAK], [0.07, 0.98, BW], [0.012, 0.88, BW], [-0.006, 0.84, SLATE], [-0.05, 0.45, DARK]];
+    parts.push(hullParts(secs, far ? [lv[0], lv[3], lv[4], lv[5]] : lv, TEAK, 0.1));
+    parts.push(box(0.3, 0.08, 0.26, BW, 0.04, 0.14, 0));                              // cabine
+    parts.push(box(0.2, 0.05, 0.22, BW, -0.04, 0.205, 0));                            // fly / pare-brise
+    if (!far) {
+      parts.push(box(0.2, 0.03, 0.264, GLASS, 0.06, 0.145, 0));                       // hublots allongés
+      parts.push(colored(new THREE.BoxGeometry(0.02, 0.05, 0.2).rotateZ(-0.6).translate(0.065, 0.2, 0), GLASS));   // pare-brise incliné
+      parts.push(box(0.16, 0.012, 0.22, [0.3, 0.28, 0.27], -0.36, 0.105, 0));         // plage arrière
+      parts.push(rod([0.38, 0.11, -0.09], [0.38, 0.11, 0.09], 0.004, METAL));          // balcon avant
+      parts.push(rod([-0.04, 0.23, 0], [-0.04, 0.32, 0], 0.004, METAL));               // antenne radar
+    }
+  }
+  return finish(parts);
+}
+function boatGeometry(sail) { return boatArchetype(sail ? 'sail' : 'vedette'); }
 function hipRoofGeometry(r = 0.22) {   // toit en croupe : faîtage court le long de x
   const v = [-.5,0,-.5, .5,0,-.5, .5,0,.5, -.5,0,.5, -r,1,0, r,1,0];
   const tri = [0,4,5, 0,5,1, 3,2,5, 3,5,4, 0,3,4, 1,2,5, 0,1,2, 0,2,3];
@@ -272,13 +335,22 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     }
     list.push({ x, z, y: y - 0.2, w, l, ang, h, nat: nat || '', zone: zoneOf(lon), lat, lon, port });
   }
-  // v0.5.62 follow-up: fewer houses outside the two ports (~50 % removed), spaced out pastel villas
+  // églises emblématiques : on retire les bâtiments génériques sous leur emprise (zéro doublon)
+  const CHF = churchFrames(T); res.churchSuppressed = 0;
+  for (let i = list.length - 1; i >= 0; i--) { const b = list[i]; if (churchClaim(CHF, b.x, b.z, Math.min(b.w, b.l) * 0.35) || hermitageClaim(T, b.x, b.z, 6) || sainteAnneClaim(T, b.x, b.z, 4)) { list.splice(i, 1); res.churchSuppressed++; } }
+  // Thin generic/distant non-landmark houses outside the two ports (~45% fewer than baseline for Intel HD 5500 fluidity)
+  // Keeps Le Pouliguen & Le Croisic ports intact, churches intact, Pornichet house + neighbor untouched, Bonne Source clear.
   let nThin = 0;
   for (let i = list.length - 1; i >= 0; i--) {
     const b = list[i]; if (b.port || b.nat === 'E') continue;
-    if (hash(b.x * 0.071 + 3.3, b.z * 0.093 - 1.7) < 0.5) { list.splice(i, 1); nThin++; }
+    const hVal = hash(b.x * 0.071 + 3.3, b.z * 0.093 - 1.7);
+    const roadD = T.distTo(b.x, b.z);
+    // Baseline already removed hVal < 0.50; now remove up to 0.80 for distant background (>75m) and 0.68 for closer generic houses
+    const cutoff = roadD > 70 ? 0.84 : 0.72;
+    if (hVal < cutoff) { list.splice(i, 1); nThin++; }
   }
-  console.log('Seaside houses thinned:', nThin, 'removed outside the ports');
+  const croisicCriee = takeCroisicCriee(list);   // remplacée par l'Ancienne Criée (croisic-port.js)
+  console.log('Seaside houses thinned:', nThin, 'removed outside the ports (remaining:', list.length + ')');
   const walls = { white: [0xf6f4ee, 0xf2efe6, 0xfaf9f4], cream: [0xece2cc, 0xe6d9bd, 0xefe4cf, 0xe9dccb], granite: [0xa59d90, 0x9b958b, 0xaaa294, 0x8f8a82], block: [0xf2eee4, 0xe9e4d8, 0xf5f2ea] };
   const slate = [0x3b414b, 0x444b55, 0x4e555f, 0x383d44];
   for (const b of list) {
@@ -288,12 +360,12 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     if (b.nat === 'E') b.st = ST.CHURCH;
     else if (b.nat === 'I' || (b.w * b.l > 450 && b.h < 11)) b.st = ST.HALL;
     else if (b.h > 12) b.st = ST.BLOCK;
-    else if (b.zone === 'croisic') b.st = nearQuay ? pick([ST.GRANITE, ST.GRANITE, ST.CREAM, ST.WHITE, ST.CREAM], r) : pick([ST.WHITE, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
+    else if (b.zone === 'croisic') b.st = nearQuay ? pick([ST.WHITE, ST.WHITE, ST.CREAM, ST.GRANITE, ST.WHITE], r) : pick([ST.WHITE, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
     else if (b.zone === 'baule') b.st = pick([ST.TIMBER, ST.TIMBER, ST.CREAM, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
     else b.st = pick([ST.WHITE, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
     const pal = b.st === ST.GRANITE || b.st === ST.CHURCH ? walls.granite : b.st === ST.CREAM || b.st === ST.TIMBER || b.st === ST.HALL ? walls.cream : b.st === ST.BLOCK ? walls.block : walls.white;
     b.col = new THREE.Color(pick(pal, rand()));
-    b.shut = b.zone === 'baule' ? pick([2, 6, 3, 5, 2], rand()) : pick([0, 1, 2, 4, 3, 0, 1], rand());
+    b.shut = b.zone === 'baule' ? pick([2, 6, 3, 5, 2], rand()) : (b.zone === 'croisic' && nearQuay) ? pick([5, 5, 1, 0, 4, 5, 1], rand()) : pick([0, 1, 2, 4, 3, 0, 1], rand());
     b.door = rand() < 0.7 ? 1 : 0;
     if (b.st === ST.BLOCK) { b.wall = b.h; b.roofH = 0; }
     else if (b.st === ST.HALL) { b.wall = Math.max(4.5, b.h * 0.75); b.roofH = Math.min(b.l * 0.28, 4); }
@@ -368,6 +440,7 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   res.spires = 0;
   for (const s of F.spires) {
     const [x, z] = T.toXZ(s.lat, s.lon); if (T.distNear(x, z, 1600) > 1500) continue;
+    if (churchClaim(CHF, x, z, 25)) continue; // remplacé par coast-churches.js
     const g = T.heightAt(x, z), top = s.top && s.top > g + 12 ? s.top : g + 30, H = top - g;
     const tw = new THREE.Mesh(new THREE.BoxGeometry(5.5, H * 0.55, 5.5), granite); tw.position.set(x, g + H * 0.275 - 0.5, z);
     const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 3.6, H * 0.47, 8), spireMat); sp.position.set(x, g + H * 0.55 + H * 0.235 - 0.6, z); sp.rotation.y = Math.PI / 8;
@@ -397,6 +470,9 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const geo = bakeMerged(kids, (o) => o.geometry, (o) => o.matrix, (o) => o.material.color);
     tall.clear(); const mm = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })); mm.castShadow = true; mm.receiveShadow = true; tall.add(mm);
   }
+  { const ch = addCoastChurches(scene, T); res.churches = ch.info; res.churchTris = ch.tris; }
+  res.hermitage = addLaBauleHermitage(scene, T);
+  res.sainteAnne = addChapelleSainteAnne(scene, T);
   // ---- quais / murs IGN (granit appareillé, pied mouillé) + jetée du Tréhic
   const quays = [], [trehX, trehZ] = T.toXZ(47.308203, -2.523574);
   for (const s of segs) {
@@ -407,14 +483,18 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     const hA = T.heightAt(mx + nx * 4, mz + nz * 4), hB = T.heightAt(mx - nx * 4, mz - nz * 4);
     const sea = (k) => k === 1 || k === 2 || k === 8 || k === 4;
     const kA = T.classAt(mx + nx * 6, mz + nz * 6), kB = T.classAt(mx - nx * 6, mz - nz * 6);
-    const jetty = s.lineLen > 60 && (sea(kA) || (nearTrehic && kA === 3)) && (sea(kB) || (nearTrehic && kB === 3));   // jetée : mer (ou estran rocheux au Tréhic) des deux côtés
+    const dRoad = T.distTo(mx, mz);
+    const inCroisicBox = mx > -6620 && mx < -6120 && mz > -2680 && mz < -2080;
+    const jetty = dRoad > 38 && s.lineLen > 60 && (sea(kA) || (nearTrehic && kA === 3)) && (sea(kB) || (nearTrehic && kB === 3));   // jetée : uniquement au large (>38 m de la route)
     if (!jetty && !sea(kA) && !sea(kB) && s.n !== 'Q') continue;   // mur à l'intérieur des terres : ignoré
+    if (inCroisicBox && dRoad < 22) continue;   // quai côté cycliste géré proprement par croisic-port.js (sans blocs parasites)
     if (s.n !== 'Q') { const [la, lo] = T.toLL(mx, mz); if (!inPort(la, lo)) continue; }  // seaside pass: no seafront walls outside the ports (sand runs up to the dunes)
     const ign = s.a.h > 0 ? (s.a.h + s.b.h) / 2 : -1;
     let top = jetty ? Math.max(ign, SEA + 4) : Math.max(hA, hB) + 0.05;
     if (ign > 0 && !jetty) top = Math.min(Math.max(top, ign), Math.max(hA, hB) + 0.9);
+    if (inCroisicBox && !jetty) top = Math.min(Math.max(top, SEA + 1.8), SEA + 2.25);
     // jamais sur la chaussée
-    if (T.distTo(mx, mz) < (jetty ? 5 : 2.2) || T.distTo(s.a.x, s.a.z) < 2 || T.distTo(s.b.x, s.b.z) < 2) continue;
+    if (dRoad < (jetty ? 5 : 2.2) || T.distTo(s.a.x, s.a.z) < 2 || T.distTo(s.b.x, s.b.z) < 2) continue;
     const off = jetty ? 0 : (sea(kA) ? 0.6 : -0.6);
     quays.push({ x: mx + nx * off, z: mz + nz * off, ang: Math.atan2(-tz, tx), L: s.L + 0.4, y0: SEA - 2.5, top, th: jetty ? 7 : 1.4, jetty });
   }
@@ -501,10 +581,13 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     if (rand() > (qd < 60 ? 0.6 : 0.22)) continue;
     let near = 0; for (let a = 0; a < 8; a++) { const kk = T.classAt(x + Math.cos(a * 0.785) * 60, z + Math.sin(a * 0.785) * 60); if (kk !== 1) near++; }
     if (near < 2) continue;                                 // pas en pleine mer
-    const sail = rand() < 0.55, Lb = sail ? 7 + rand() * 5 : 5 + rand() * 4;
+    const zone = x > 3000 ? 'pornichet' : x > -2500 ? 'pouliguen' : 'croisic', rk = rand();
+    const kind = zone === 'croisic' ? (rk < 0.5 ? 'sail' : rk < 0.7 ? 'fishA' : rk < 0.88 ? 'fishB' : 'vedette') : (rk < 0.58 ? 'sail' : 'vedette');
+    const sail = kind === 'sail', Lb = sail ? 7.5 + rand() * 4.5 : kind === 'vedette' ? 6 + rand() * 4 : 9 + rand() * 4;
     const bx = Math.cos(0), okW = [[0, 0], [Lb / 2, 0], [-Lb / 2, 0], [0, Lb / 2], [0, -Lb / 2]].every(([u, v]) => T.heightAt(x + u, z + v) < SEA - 0.6);
     if (!okW) continue;                                     // coque jamais posée sur l'estran / la berge
-    boats.push({ x: x + (rand() - 0.5) * 3, z: z + (rand() - 0.5) * 3, ang: rand() * 6.28, L: Lb, sail, col: new THREE.Color(0xffffff) });
+    // mouillage : les bateaux évitent tous à peu près dans le même lit de vent / courant (+/- 35°), léger roulis
+    boats.push({ x: x + (rand() - 0.5) * 3, z: z + (rand() - 0.5) * 3, ang: 2.3 + (rand() - 0.5) * 1.2, roll: (rand() - 0.5) * 0.05, pitch: (rand() - 0.5) * 0.02, L: Lb, sail, kind, zone, col: new THREE.Color(0xffffff) });
   }
   // ---- marais salants de Batz / Guérande : œillets (bassins d'eau salée), talus d'argile, mulons de sel
   const pans = [], mulons = [], panSet = new Set(), PW = 9, PL = 15, PA = 0.42;   // trame orientée comme les salines
@@ -547,15 +630,21 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   res.calls += chunked(scene, pineGeometry(), pineMat, pines, (im, i, p) => { q.setFromAxisAngle(up, p.ang); im.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q, V(p.h, p.h, p.h))); }, { cast: true });
 
+  addCroisicHarborBoats(boats, track, T);
   const boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide });
-  for (const sail of [true, false]) {
-    const geo = boatGeometry(sail);
-    res.calls += chunked(scene, geo, boatMat, boats.filter((b) => b.sail === sail), (im, i, b) => { q.setFromAxisAngle(up, b.ang); im.setMatrixAt(i, m.compose(V(b.x, SEA + 0.02, b.z), q, V(b.L, b.L, b.L))); im.setColorAt(i, b.col); }, { cast: false });
+  const eul = new THREE.Euler();
+  for (const kind of ['sail', 'fishA', 'fishB', 'vedette']) {
+    const geo = boatArchetype(kind), farGeo = boatArchetype(kind, true);
+    res.calls += chunked(scene, geo, boatMat, boats.filter((b) => b.kind === kind), (im, i, b) => { q.setFromEuler(eul.set(b.pitch, b.ang, b.roll, 'YXZ')); im.setMatrixAt(i, m.compose(V(b.x, SEA + 0.02, b.z), q, V(b.L, b.L, b.L))); im.setColorAt(i, b.col); }, { cast: false, farGeo });
   }
+  res.boatKinds = Object.fromEntries(['sail', 'fishA', 'fishB', 'vedette'].map((k) => [k, boats.filter((b) => b.kind === k).length]));
   res.boats = boats.length;
+  const croisicPort = addCroisicPort(scene, track, T, { list, boats, criee: croisicCriee, quays });
   res.debug = { huts, boats, list, pans, quays, villas, bays };
+  res.debug.croisicPort = croisicPort;
 
   const ring = buildRing(scene); res.calls = ring.calls; res.farChunks = ring.farChunks; res.update = ring.update;
+  if (croisicCriee) list.push(croisicCriee);   // garde son emprise pour la végétation (déjà rendue par croisic-port.js)
   T.houses = list;
   const occ = new Set(), G = 6;
   for (const b of list) { const r = Math.ceil(Math.max(b.w, b.l) / 2 / G) + 1; const cx = Math.floor(b.x / G), cz = Math.floor(b.z / G); for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) occ.add(`${cx + i},${cz + j}`); }

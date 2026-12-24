@@ -69,6 +69,9 @@ function frameMat() { return _frameMat.m || (_frameMat.m = new THREE.MeshToonMat
 const _live = [];
 function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
+// v0.5.70: hide 'sortie d'agglomération' (crossed-out) signs on every route
+const SHOW_EXIT_SIGNS = false;
+
 function createSignPost(name, isEntry = true, key = '') {
   const group = new THREE.Group();
   const at = signAtlas(name);
@@ -112,7 +115,8 @@ function createSignPost(name, isEntry = true, key = '') {
   const ol = makeOutline(frame); group.add(ol);
   // both faces in one geometry: front (+Z) = entry half of the atlas, back (-Z) = exit half
   const fw = SW - 0.1, fh = SH - 0.1, fp = [], fu = [], fi = [];
-  for (const [side, v0] of [[1, 0.5], [-1, 0]]) {
+  // v0.5.70: entry signs only — back face repeats the entry half (no crossed-out name)
+  for (const [side, v0] of [[1, 0.5], [-1, 0.5]]) {
     const base = fp.length / 3, z = side * (T / 2 + 0.035);
     for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { fp.push(side * (u - 0.5) * fw, PY + (v - 0.5) * fh, z); fu.push(u, v0 + v * 0.5); }
     fi.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -279,8 +283,8 @@ export function placeVillageSigns(scene, track, villagesData, groundHeightFn) {
       }
     }
     
-    // Place exit sign
-    if (exitIdx < samples.length - 1) {
+    // Place exit sign — disabled in v0.5.70: only village entry signs are shown
+    if (SHOW_EXIT_SIGNS && exitIdx < samples.length - 1) {
       const exitPt = samples[exitIdx];
       const nextPt = samples[Math.min(samples.length - 1, exitIdx + 5)];
       

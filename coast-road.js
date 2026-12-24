@@ -181,7 +181,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   if (dirtIdx.length) {
     const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, dirtIdx);
     const dt = makeDirtTexture(width, ROAD_TILE_M);
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: dt.map, bumpMap: dt.bump, bumpScale: 0.5, roughness: 1, side, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 }));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: dt.map, bumpMap: dt.bump, bumpScale: 0.25, roughness: 0.96, side, transparent: true, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -12 }));
     m.receiveShadow = true; m.frustumCulled = false; m.renderOrder = 3; scene.add(m); dirtCalls++;
   }
   if (transIdx.length) { // asphalt → dirt over ~9 m, with a ragged front
@@ -211,18 +211,42 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
     // même asphalte strié qu'hors ville (edgeM=0 : bords opaques, au ras du trottoir)
     const asphalt = makeCoastAsphaltTexture(width, ROAD_TILE_M, false);
     const g = ribbon(pts, cum, normals, h, -h, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, withoutDirt(townIdx));
-    const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt.map, bumpMap: asphalt.bump, bumpScale: 0.6, ...matOpts }));
+    const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt.map, bumpMap: asphalt.bump, bumpScale: 0.22, ...matOpts, transparent: true }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
+    const makeFeatheredVergeTex = (rgb, isSand) => {
+      const W = 128, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d'), img = g.createImageData(W, H), D = img.data;
+      const nf = tileFbmFactory(W, H, 6, isSand ? 53 : 29, 3);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const u = x / W; // 0 = outer edge, 1 = inner road edge
+        const n = (nf(x, y) - 0.5) * 18;
+        const edgeNoise = (nf(x * 0.5, y) - 0.5) * 0.24;
+        const fade = Math.max(0, Math.min(1, (u + edgeNoise - 0.08) / 0.68));
+        const alpha = fade * fade * (3 - 2 * fade);
+        const o = (y * W + x) * 4;
+        D[o] = Math.min(255, Math.max(0, rgb[0] + n));
+        D[o + 1] = Math.min(255, Math.max(0, rgb[1] + n * 0.92));
+        D[o + 2] = Math.min(255, Math.max(0, rgb[2] + n * 0.8));
+        D[o + 3] = Math.round(alpha * 235);
+      }
+      g.putImageData(img, 0, 0);
+      return roadTex(cv);
+    };
     const vergeMat = new THREE.MeshStandardMaterial({
-      color: TOWN_VERGE_COL, roughness: 1, side,
+      map: makeFeatheredVergeTex([208, 198, 178], false), roughness: 1, side,
+      transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4
     });
-    const sandMat = vergeMat.clone(); sandMat.color.setHex(0xdccb9c);
-    for (const [a, b, sg] of [[h + TOWN_VERGE, h, 1], [-h, -h - TOWN_VERGE, -1]]) {
+    const sandMat = new THREE.MeshStandardMaterial({
+      map: makeFeatheredVergeTex([232, 208, 152], true), roughness: 1, side,
+      transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4
+    });
+    for (const [a, b, sg, u0, u1] of [[h + TOWN_VERGE * 1.45, h - 0.15, 1, 0, 1], [-h + 0.15, -h - TOWN_VERGE * 1.45, -1, 1, 0]]) {
       const plain = [], sand = [];
       for (let q = 0; q < townIdx.length; q += 6) { const i = townIdx[q] / 2; (sandy[sg][i] && sandy[sg][i + 1] ? sand : plain).push(...townIdx.slice(q, q + 6)); }
       for (const [idx, mat] of [[plain, vergeMat], [sand, sandMat]]) { if (!idx.length) continue;
-        const vg = ribbon(pts, cum, normals, a, b, ROAD_VERGE_LIFT, 0, 1, ROAD_TILE_M, idx);
+        const vg = ribbon(pts, cum, normals, a, b, ROAD_VERGE_LIFT, u0, u1, ROAD_TILE_M, idx);
         const m = new THREE.Mesh(vg, mat);
         m.renderOrder = 2; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
     }
@@ -231,9 +255,9 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
     const OVER = 0.3;
     const asphalt = makeCoastAsphaltTexture(width + OVER * 2, ROAD_TILE_M, true);
     const g = ribbon(pts, cum, normals, h + OVER, -h - OVER, ROAD_Y_LIFT, 0, 1, ROAD_TILE_M, withoutDirt(countryIdx));
-    const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt.map, bumpMap: asphalt.bump, bumpScale: 0.6, ...matOpts, alphaTest: 0.5 }));
+    const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphalt.map, bumpMap: asphalt.bump, bumpScale: 0.25, ...matOpts, transparent: true }));
     road.receiveShadow = true; road.frustumCulled = false; road.renderOrder = 3; scene.add(road);
-    const turf = { meadow: [118, 164, 88], meadowDark: [94, 140, 68], gravel: [206, 188, 146], dirt: [190, 172, 130] }; // gazon côtier frais (pas de kaki), bord sable clair (pas de gravier gris)
+    const turf = { meadow: [118, 164, 88], meadowDark: [94, 140, 68], gravel: [184, 150, 112], dirt: [158, 124, 90], gravelW: 0.85 }; // gazon côtier frais (pas de kaki), bord sable clair (pas de gravier gris)
     const texDown = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, false, turf);
     const texUp = makeShoulderTexture(SH_W, ROAD_TILE_M, SH_UNDER, true, turf);
     const shMat = (map) => new THREE.MeshStandardMaterial({
@@ -347,84 +371,106 @@ function roadTex(cv) { const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.Cl
 function makeDirtTexture(widthM, lenM, withNoise = false) {
   const W = 512, H = 1024, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const g = cv.getContext('2d'), img = g.createImageData(W, H), D = img.data;
-  const np = tileFbmFactory(W, H, 4, 31, 4), wb = tileFbmFactory(W, H, 3, 77, 2), wb2 = tileFbmFactory(W, H, 5, 91, 2);
+  const np = tileFbmFactory(W, H, 4, 31, 4), nf = tileFbmFactory(W, H, 16, 47, 3), wb = tileFbmFactory(W, H, 3, 77, 2);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const m = (np(x, y) - 0.5) * 1.2, u = x / W;
-    let r = 236 + m * 18, gg = 219 + m * 22, b = 150 + m * 30;
-    for (const tx of [0.34, 0.66]) { const wob = (wb(0, y) - 0.5) * 0.05 + (wb2(tx * 10, y) - 0.5) * 0.03; const k = Math.exp(-Math.pow((u - tx - wob) / 0.045, 2)); const dep = 0.7 + 0.3 * wb2(0, y * 0.5 + tx);
-      r -= k * 34 * dep; gg -= k * 34 * dep; b -= k * 28 * dep; }
-    const kc = Math.exp(-Math.pow((u - 0.5) / 0.035, 2)); r += kc * 8; gg += kc * 8; b += kc * 6;
-    const i = (y * W + x) * 4; D[i] = r; D[i + 1] = gg; D[i + 2] = b;
-    D[i + 3] = withNoise ? Math.round(np(x * 3.1 + 40, y * 1.7) * 255) : 255;
+    const u = x / W;
+    const m = (np(x, y) - 0.5) * 1.0 + (nf(x, y) - 0.5) * 0.45;
+    // Sunlit warm golden-ochre packed coastal sand/gravel track (Zwift coastal road feel)
+    let r = 228 + m * 16, gg = 198 + m * 16, b = 136 + m * 18;
+    // Subtle worn darker tire tracks
+    for (const tx of [0.33, 0.67]) {
+      const wob = (wb(0, y) - 0.5) * 0.04;
+      const k = Math.exp(-Math.pow((u - tx - wob) / 0.075, 2));
+      r -= k * 20; gg -= k * 20; b -= k * 16;
+    }
+    // Slight lighter sunlit crown in center
+    const kc = Math.exp(-Math.pow((u - 0.5) / 0.06, 2));
+    r += kc * 8; gg += kc * 7; b += kc * 5;
+    // Soft feathered outer edges so track melts organically into sand & dunes
+    const de = Math.min(u, 1 - u);
+    const edgeNoise = (np(x * 0.6, y) - 0.5) * 0.06;
+    const edgeFade = Math.max(0, Math.min(1, (de + edgeNoise) / 0.11));
+    const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
+    const i = (y * W + x) * 4;
+    D[i] = Math.min(255, Math.max(0, r));
+    D[i + 1] = Math.min(255, Math.max(0, gg));
+    D[i + 2] = Math.min(255, Math.max(0, b));
+    D[i + 3] = withNoise ? Math.round(np(x * 3.1 + 40, y * 1.7) * 255 * smoothEdge) : Math.round(255 * smoothEdge);
   }
   g.putImageData(img, 0, 0);
+  // Subtle fine sand/gravel micro-texture (no heavy polka dots)
   dseed = 11;
-  for (let i = 0; i < 26000; i++) { const v = drnd(); g.fillStyle = v < 0.5 ? 'rgba(176,148,62,0.26)' : 'rgba(255,244,180,0.32)'; g.fillRect(drnd() * W, drnd() * H, 1 + drnd() * 2, 1 + drnd() * 2); }
-  for (let i = 0; i < 900; i++) {
-    const x = drnd() * W, y = drnd() * H, r = 1.2 + drnd() * 2.6, t = drnd();
-    for (const dy of [0, -H, H]) { g.save(); g.translate(0, dy);
-      g.fillStyle = t < 0.4 ? 'rgba(120,100,75,0.75)' : t < 0.75 ? 'rgba(170,160,140,0.75)' : 'rgba(205,190,160,0.8)';
-      g.beginPath(); g.ellipse(x, y, r, r * (0.6 + (t * 7 % 1) * 0.4), t * 3, 0, 7); g.fill();
-      g.fillStyle = 'rgba(80,64,44,0.35)'; g.beginPath(); g.ellipse(x + 0.8, y + 0.9, r * 0.8, r * 0.5, 0, 0, 7); g.fill(); g.restore(); }
+  for (let i = 0; i < 6500; i++) {
+    const x = drnd() * W, y = drnd() * H, u = x / W;
+    if (Math.min(u, 1 - u) < 0.08) continue;
+    const s = 0.8 + drnd() * 1.4;
+    g.fillStyle = drnd() < 0.5 ? 'rgba(175,148,98,0.22)' : 'rgba(248,232,190,0.24)';
+    g.fillRect(x, y, s, s);
   }
-  // keep the transition noise in alpha (pebbles overwrite it)
-  if (withNoise) { const after = g.getImageData(0, 0, W, H); for (let i = 3; i < after.data.length; i += 4) after.data[i] = D[i]; g.putImageData(after, 0, 0); }
-  return { map: roadTex(cv), bump: bumpFromCanvas(cv, 1.5) };
+  return { map: roadTex(cv), bump: bumpFromCanvas(cv, 0.7) };
 }
 
-// ---- v0.5.63 coast asphalt (mockup look): aggregate grain, tonal patches / repairs, worn wheel lines, fine cracks,
-// slightly irregular worn white edge lines. Bump from the same canvas. Coast road only (Villard keeps road-surface.js).
+// Upgraded sunlit coastal asphalt: smooth fine mineral grain, worn tire lanes, warm dusty/sandy feathered edges
 function makeCoastAsphaltTexture(widthM, lenM, ragged) {
   const W = 512, H = 1024, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const g = cv.getContext('2d'), img = g.createImageData(W, H), D = img.data;
-  const np = tileFbmFactory(W, H, 3, 5, 4), nf = tileFbmFactory(W, H, 12, 9, 3), ne = tileFbmFactory(W, H, 6, 41, 3), nw = tileFbmFactory(W, H, 4, 63, 3);
+  const np = tileFbmFactory(W, H, 3, 5, 4), nf = tileFbmFactory(W, H, 16, 9, 3), ne = tileFbmFactory(W, H, 6, 41, 3);
   const pxM = W / widthM;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let v = 92 + (np(x, y) - 0.5) * 34 + (nf(x, y) - 0.5) * 16;
-    const u = x / W, wl = Math.exp(-Math.pow((u - 0.30) / 0.07, 2)) + Math.exp(-Math.pow((u - 0.70) / 0.07, 2));
-    v += wl * 7;
-    const i = (y * W + x) * 4; let a = 255;
-    if (ragged) { const um = x / pxM, de = Math.min(um, widthM - um), rag = 0.05 + 0.25 * ne(x * 0.3, y); if (de < rag) a = 0; }
-    D[i] = v; D[i + 1] = v + 1; D[i + 2] = v + 3; D[i + 3] = a;
+    const u = x / W;
+    // Warm sunlit weathered asphalt grey (smooth, natural contrast, no noisy TV static)
+    const macro = (np(x, y) - 0.5) * 18;
+    const micro = (nf(x, y) - 0.5) * 10;
+    const grain = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1) * 5;
+    let base = (ragged ? 100 : 112) + macro + micro + grain;
+    // Subtle lighter worn tire-track lanes
+    const wl = Math.exp(-Math.pow((u - 0.30) / 0.09, 2)) + Math.exp(-Math.pow((u - 0.70) / 0.09, 2));
+    base += wl * 9;
+    // Slightly darker center oil/crown strip
+    const cen = Math.exp(-Math.pow((u - 0.50) / 0.08, 2));
+    base -= cen * 5;
+
+    // Warm sandy/dusty coastal edge blend (like the Zwift coastal road melting into the sand shoulder)
+    const um = x / pxM, de = Math.min(um, widthM - um);
+    const eNoise = (ne(x * 0.5, y) - 0.5) * 0.22;
+    const dustT = Math.max(0, Math.min(1, 1 - (de + eNoise) / (ragged ? 0.62 : 0.42)));
+    const dust = dustT * dustT * (3 - 2 * dustT);
+
+    // Asphalt warm slate RGB blended toward sunlit coastal sand/dust at outer edges
+    let r = base + 3, gg = base + 1, b = base - 2;
+    r = r + (214 - r) * dust * 0.72;
+    gg = gg + (192 - gg) * dust * 0.72;
+    b = b + (146 - b) * dust * 0.72;
+
+    // Soft feathered alpha at outer edge
+    const fadeW = ragged ? 0.34 : 0.14;
+    const af = Math.max(0, Math.min(1, (de + eNoise * 0.45) / fadeW));
+    const alpha = af * af * (3 - 2 * af);
+
+    if (ragged) { // v2: worn white edge stripe ~0.12 m wide, 0.55 m in from the tarmac edge (contrast vs warm gravel)
+      const sd = Math.abs(de - 0.62), k = Math.max(0, 1 - sd / 0.07) * (0.7 + 0.3 * ne(x, y * 2));
+      r += (222 - r) * k * 0.8; gg += (220 - gg) * k * 0.8; b += (210 - b) * k * 0.8;
+    }
+    const i = (y * W + x) * 4;
+    D[i] = Math.min(255, Math.max(0, r));
+    D[i + 1] = Math.min(255, Math.max(0, gg));
+    D[i + 2] = Math.min(255, Math.max(0, b));
+    D[i + 3] = Math.round(alpha * 255);
   }
   g.putImageData(img, 0, 0);
+
+  // Subtle weathered hairline cracks & faint worn edge paint (understated, realistic)
   dseed = 5;
-  for (const dy of [0, -H, H]) {
-    dseed = 5; g.save(); g.translate(0, dy);
-    for (let i = 0; i < 6; i++) {
-      const x = drnd() * W, y = drnd() * H, pw = 50 + drnd() * 120, ph = 40 + drnd() * 110;
-      g.fillStyle = drnd() < 0.5 ? 'rgba(50,52,56,0.35)' : 'rgba(125,126,128,0.22)'; g.fillRect(x, y, pw, ph);
-      g.strokeStyle = 'rgba(30,31,34,0.45)'; g.lineWidth = 1.5; g.strokeRect(x, y, pw, ph);
-    }
-    for (let i = 0; i < 42000 * 2; i++) {
-      const v = drnd(), c = v < 0.35 ? 45 + drnd() * 20 : v < 0.75 ? 120 + drnd() * 35 : 165 + drnd() * 45;
-      const s = 1 + drnd() * 1.8; g.fillStyle = 'rgba(' + (c | 0) + ',' + (c | 0) + ',' + ((c + 2) | 0) + ',' + (0.45 + drnd() * 0.4) + ')'; g.fillRect(drnd() * W, drnd() * H, s, s);
-    }
-    for (let i = 0; i < 40; i++) {
-      g.strokeStyle = 'rgba(28,29,32,' + (0.35 + drnd() * 0.3) + ')'; g.lineWidth = 0.8 + drnd() * 0.8;
-      let x = drnd() * W, y = drnd() * H, a = drnd() * Math.PI * 2; g.beginPath(); g.moveTo(x, y);
-      for (let k = 0; k < 8 + drnd() * 10; k++) { a += (drnd() - 0.5) * 0.9; const l = 4 + drnd() * 8; x += Math.cos(a) * l; y += Math.sin(a) * l; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.restore();
+  g.save();
+  for (let i = 0; i < 18; i++) {
+    g.strokeStyle = 'rgba(58,56,54,0.22)'; g.lineWidth = 0.8 + drnd() * 0.6;
+    let x = W * (0.18 + drnd() * 0.64), y = drnd() * H, a = drnd() * Math.PI * 2;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 6 + drnd() * 8; k++) { a += (drnd() - 0.5) * 0.8; x += Math.cos(a) * 6; y += Math.sin(a) * 6; g.lineTo(x, y); }
+    g.stroke();
   }
-  // worn white edge lines, slightly irregular and worn in places
-  const id = g.getImageData(0, 0, W, H), P = id.data;
-  const inset = ragged ? 0.3 : 0;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const um = x / pxM, de = Math.min(um, widthM - um) - inset;
-    const jit = (ne(x * 0.37, y * 0.37) - 0.5) * 0.12;
-    const e0 = 0.16 + jit, e1 = 0.30 + jit;
-    if (de > e0 && de < e1 + 0.06) {
-      const k = Math.min(1, (de - e0) / 0.03, (e1 + 0.06 - de) / 0.05);
-      const wear = 0.5 + 0.5 * Math.min(1, Math.max(0, (nw(x, y * 0.25) - 0.3) / 0.25));
-      const t = Math.max(0, k) * wear * 0.85, i = (y * W + x) * 4;
-      P[i] += (206 - P[i]) * t; P[i + 1] += (206 - P[i + 1]) * t; P[i + 2] += (200 - P[i + 2]) * t;
-    }
-  }
-  for (let i = 3; i < P.length; i += 4) P[i] = D[i];
-  g.putImageData(id, 0, 0);
-  return { map: roadTex(cv), bump: bumpFromCanvas(cv, 1.6) };
+  g.restore();
+  return { map: roadTex(cv), bump: bumpFromCanvas(cv, 0.55) };
 }
 
 // Dirt stretches: km ranges of the ride (GPX km, house extension included), chosen on scenic
