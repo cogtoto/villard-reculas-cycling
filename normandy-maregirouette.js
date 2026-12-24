@@ -795,6 +795,9 @@ export function createArrival({ home, camera, groundAt, duration = 7, onDone, ke
   const P = [camera.position.clone()].concat(AK.map((k) => w(k[1])));
   const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
   const T = [camera.position.clone().addScaledVector(fwd, 20)].concat(AK.map((k) => w(k[2])));
+  // Villard: jump to a clear opening shot. A spline from the chase camera cuts through village walls.
+  if (home.cutArrival && P.length > 1) { P[0].copy(P[1]); T[0].copy(T[1]); }
+  if (home.clampCamera) home.clampCamera(P[0]);
   const times = [0].concat(AK.map((k) => k[0] * duration / 7));
   const ov = document.createElement('div');
   ov.id = 'home-arrival';
@@ -819,8 +822,14 @@ export function createArrival({ home, camera, groundAt, duration = 7, onDone, ke
   const skip = (e) => { if (arr.t < 0.6) return; if (e && e.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return; finish(); };
   addEventListener('keydown', skip, true); addEventListener('pointerdown', skip, true);
   arr.skip = finish;
-  const cr = (a, i, u) => { const p0 = a[Math.max(0, i - 1)], p1 = a[i], p2 = a[Math.min(a.length - 1, i + 1)], p3 = a[Math.min(a.length - 1, i + 2)], u2 = u * u, u3 = u2 * u, o = new THREE.Vector3();
-    for (const ax of ['x', 'y', 'z']) o[ax] = 0.5 * (2 * p1[ax] + (-p0[ax] + p2[ax]) * u + (2 * p0[ax] - 5 * p1[ax] + 4 * p2[ax] - p3[ax]) * u2 + (-p0[ax] + 3 * p1[ax] - 3 * p2[ax] + p3[ax]) * u3); return o; };
+  const cr = (a, i, u) => {
+    if (home.linearArrival) {
+      const p1 = a[i], p2 = a[Math.min(a.length - 1, i + 1)];
+      return new THREE.Vector3().copy(p1).lerp(p2, u);
+    }
+    const p0 = a[Math.max(0, i - 1)], p1 = a[i], p2 = a[Math.min(a.length - 1, i + 1)], p3 = a[Math.min(a.length - 1, i + 2)], u2 = u * u, u3 = u2 * u, o = new THREE.Vector3();
+    for (const ax of ['x', 'y', 'z']) o[ax] = 0.5 * (2 * p1[ax] + (-p0[ax] + p2[ax]) * u + (2 * p0[ax] - 5 * p1[ax] + 4 * p2[ax] - p3[ax]) * u2 + (-p0[ax] + 3 * p1[ax] - 3 * p2[ax] + p3[ax]) * u3); return o;
+  };
   arr.update = (dt) => {
     if (arr.done) return false;
     if (!arr.paused) arr.t += dt;
@@ -830,6 +839,12 @@ export function createArrival({ home, camera, groundAt, duration = 7, onDone, ke
     const pos = cr(P, i, u), look = cr(T, i, u);
     const gmin = (groundAt ? groundAt(pos.x, pos.z) : home.groundAt(0, 0)) + 0.8;
     if (pos.y < gmin) pos.y = gmin;
+    if (home.clampCamera) {
+      home.clampCamera(pos);
+      const g2 = (groundAt ? groundAt(pos.x, pos.z) : home.groundAt(0, 0)) + 0.8;
+      if (pos.y < g2) pos.y = g2;
+      home.clampCamera(pos);
+    }
     camera.position.copy(pos); camera.lookAt(look);
     if (home.dog) home.dog.update(dt, camera.position);
     const vis = t > 1.2 ? 1 : 0; ov.querySelector('.ha-title').style.opacity = ov.querySelector('.ha-sub').style.opacity = vis;

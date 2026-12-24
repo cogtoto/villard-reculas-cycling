@@ -347,10 +347,15 @@ export function buildAlpineTerrain(scene, track, dem) {
     else if (k === 'forest') col = mix(COL.forest, COL.forest2, r * 0.6 + microGrass * 0.4);
     else if (k === 'village') col = mix(COL.village, COL.meadow, r * 0.5 + microGrass * 0.3);
     else { 
-      // Meadow: blend with altitude and add grass texture detail
+      // Meadow: altitude blend plus broad pasture patches so the mid-climb is not one flat green
       const y = heightAt(x, z); 
       const altBlend = Math.min(1, n * 0.8 + Math.max(0, (y - 1700) / 600));
-      col = mix(COL.meadow, COL.meadow2, altBlend + microGrass * 0.3); 
+      col = mix(COL.meadow, COL.meadow2, altBlend + microGrass * 0.3);
+      const patch = fbm(x * 0.0058, z * 0.0058, 3);
+      const dry = [176, 158, 68], lush = [42, 112, 44], hay = [198, 176, 78];
+      const t = Math.max(0, Math.min(1, (patch - 0.38) / 0.24));
+      col = mix(mix(lush, hay, t), col, 0.22);
+      if (patch > 0.55) col = mix(col, dry, Math.min(0.62, (patch - 0.55) * 2.4)); 
     }
     const v = 0.88 + r * 0.18, o = (j * FX + i) * 4;
     D[o] = Math.min(255, col[0] * v); D[o + 1] = Math.min(255, col[1] * v); D[o + 2] = Math.min(255, col[2] * v); D[o + 3] = 255;

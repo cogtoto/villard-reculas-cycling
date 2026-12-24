@@ -86,7 +86,7 @@ function wallMaterial() {
             bool doorBay = (bay == floor(nb * 0.5)) && fl < 0.5 && vStyle.w > 0.5;
             float win = step(dx, 0.55) * step(0.3, fy) * step(fy, 0.8) * topOK;
             float door = doorBay ? step(dx, 0.55) * step(fy, 0.78) : 0.0;
-            float sh = step(0.55, dx) * step(dx, 1.08) * step(0.3, fy) * step(fy, 0.8) * topOK * (doorBay ? 0.0 : 1.0) * step(st == 3 ? 3.0 : -1.0, y) ;
+            float sh = step(0.52, dx) * step(dx, 1.16) * step(0.28, fy) * step(fy, 0.82) * topOK * (doorBay ? 0.0 : 1.0) * step(st == 3 ? 3.0 : -1.0, y) ;
             float frame = (step(dx, 0.66) - step(dx, 0.55)) * step(0.26, fy) * step(fy, 0.84) * topOK;
             vec3 sc = uShut[int(vStyle.y + 0.5)];
             if (st == 2) c = mix(c, vec3(0.82, 0.8, 0.76), frame * det);   // encadrements clairs sur le granit
@@ -351,8 +351,8 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
   }
   const croisicCriee = takeCroisicCriee(list);   // remplacée par l'Ancienne Criée (croisic-port.js)
   console.log('Seaside houses thinned:', nThin, 'removed outside the ports (remaining:', list.length + ')');
-  const walls = { white: [0xf6f4ee, 0xf2efe6, 0xfaf9f4], cream: [0xece2cc, 0xe6d9bd, 0xefe4cf, 0xe9dccb], granite: [0xa59d90, 0x9b958b, 0xaaa294, 0x8f8a82], block: [0xf2eee4, 0xe9e4d8, 0xf5f2ea] };
-  const slate = [0x3b414b, 0x444b55, 0x4e555f, 0x383d44];
+  const walls = { white: [0xf6f4ee, 0xf2efe6, 0xfaf9f4, 0xe7eef2, 0xf3eee4, 0xe4edf2, 0xf7f1e4], cream: [0xece2cc, 0xe6d9bd, 0xefe4cf, 0xe9dccb, 0xe4c9a4, 0xe7d2c4, 0xf0d8b0, 0xd7c2a4, 0xe8cfc0], granite: [0xa59d90, 0x9b958b, 0xaaa294, 0x8f8a82, 0xb3aa9c], block: [0xf2eee4, 0xe9e4d8, 0xf5f2ea] };
+  const slate = [0x3b414b, 0x444b55, 0x4e555f, 0x383d44, 0x6a4034, 0x7a4a38, 0x8a5340, 0x4a4038, 0x5c463c, 0x6e4638];
   for (const b of list) {
     seed = Math.floor(hash(b.x * 0.37, b.z * 0.21) * 2147483000) + 1;
     if (b.l > b.w) { [b.w, b.l] = [b.l, b.w]; b.ang += Math.PI / 2; }
@@ -360,12 +360,12 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     if (b.nat === 'E') b.st = ST.CHURCH;
     else if (b.nat === 'I' || (b.w * b.l > 450 && b.h < 11)) b.st = ST.HALL;
     else if (b.h > 12) b.st = ST.BLOCK;
-    else if (b.zone === 'croisic') b.st = nearQuay ? pick([ST.WHITE, ST.WHITE, ST.CREAM, ST.GRANITE, ST.WHITE], r) : pick([ST.WHITE, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
+    else if (b.zone === 'croisic') b.st = nearQuay ? pick([ST.WHITE, ST.CREAM, ST.GRANITE, ST.WHITE, ST.CREAM], r) : pick([ST.WHITE, ST.CREAM, ST.GRANITE, ST.WHITE, ST.CREAM, ST.GRANITE], r);
     else if (b.zone === 'baule') b.st = pick([ST.TIMBER, ST.TIMBER, ST.CREAM, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
-    else b.st = pick([ST.WHITE, ST.WHITE, ST.WHITE, ST.GRANITE, ST.CREAM], r);
+    else b.st = pick([ST.WHITE, ST.CREAM, ST.GRANITE, ST.WHITE, ST.CREAM], r);
     const pal = b.st === ST.GRANITE || b.st === ST.CHURCH ? walls.granite : b.st === ST.CREAM || b.st === ST.TIMBER || b.st === ST.HALL ? walls.cream : b.st === ST.BLOCK ? walls.block : walls.white;
     b.col = new THREE.Color(pick(pal, rand()));
-    b.shut = b.zone === 'baule' ? pick([2, 6, 3, 5, 2], rand()) : (b.zone === 'croisic' && nearQuay) ? pick([5, 5, 1, 0, 4, 5, 1], rand()) : pick([0, 1, 2, 4, 3, 0, 1], rand());
+    b.shut = b.zone === 'baule' ? pick([2, 6, 3, 5, 2, 0, 4], rand()) : pick([0, 1, 2, 3, 4, 5, 6], rand());
     b.door = rand() < 0.7 ? 1 : 0;
     if (b.st === ST.BLOCK) { b.wall = b.h; b.roofH = 0; }
     else if (b.st === ST.HALL) { b.wall = Math.max(4.5, b.h * 0.75); b.roofH = Math.min(b.l * 0.28, 4); }
@@ -374,6 +374,9 @@ export function addCoastTown(scene, track, terrain, maxDist = 220) {
     b.villa = (b.zone === 'baule' || b.seaside || (b.zone === 'pouliguen' && !b.port)) && b.st <= ST.TIMBER && b.w * b.l < 260 && b.h <= 13;
     if (b.villa && b.st !== ST.GRANITE) b.col = new THREE.Color(pick([0xf7f3ea, 0xf3e3c3, 0xf0dcd2, 0xe2ebef, 0xfaf8f2, 0xece7cf, 0xf5e9d6], rand())); // pastel seaside villas
     if (b.villa) { b.roofH = Math.min(Math.max(b.l, b.w) * 0.42, 5.5); b.wall = Math.max(b.wall, 5.6); }
+    if (b.zone === 'croisic' && b.st !== ST.GRANITE && b.st !== ST.CHURCH && b.st !== ST.HALL && b.st !== ST.BLOCK && rand() < 0.42) {
+      b.col = new THREE.Color(pick([0xf4ebe0, 0xe7eef3, 0xf3e2cf, 0xe9d2c4, 0xf6f0e6, 0xdde5ea, 0xf0e4d2, 0xe8d8c8], rand()));
+    }
     b.roofCol = new THREE.Color(b.st === ST.HALL ? 0x5a5f66 : b.villa ? pick([0xa65a3e, 0x9a4f36, 0xb0654a, 0x444b55, 0x3b414b], rand()) : b.zone === 'baule' && rand() < 0.15 ? 0xa65a3e : pick(slate, rand()));
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), V = (x, y, z) => new THREE.Vector3(x, y, z);

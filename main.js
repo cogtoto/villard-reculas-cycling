@@ -11,9 +11,10 @@ import { createMinimap } from './minimap.js';
 import { registerMinimap, phoneMapCollapsed } from './mobile-hud.js';
 import { setupSky, addClouds, buildRoad } from './decor.js';
 import { buildCoastRoad } from './coast-road.js';
-import { addChalets } from './chalets.js';
-import { addFinishChalet } from './finish-chalet.js';
+import { addChalets, chaletInside } from './chalets.js';
+import { addFinishChalet, finishChaletInside } from './finish-chalet.js';
 import { addVillardArrivalPolish } from './villard-arrival.js';
+import { addVillardClimbMarks } from './villard-climb-marks.js';
 import { createRider } from './rider.js';
 import { createPeloton, loadPelotonSettings, savePelotonSettings } from './peloton.js';
 import { BIKE } from './physics.js';
@@ -78,6 +79,7 @@ const ROUTES = {
       window._finishChalet = finishChalet;
       console.log('Finish chalet:', finishChalet);
       addVillardArrivalPolish(scene, track, terrain, finishChalet);
+      addVillardClimbMarks(scene, track, terrain);
 
       console.log('Roadside:', addRoadside(scene, track, terrain));
       console.log('Chalk marks: ' + addChalkMarks(scene, track).map((m) => `${m.km}km@${(m.d / 1000).toFixed(2)}:${m.alt}m/${m.grade.toFixed(1)}%`).join(' '));
@@ -399,7 +401,8 @@ const rideCameras = createRideCameras({
   isRideLive: () => !!(
     rideStarted && !homeIntro && !homeArrival && rideStartTime > 0 && track &&
     document.getElementById('stats')?.style.display !== 'flex' &&
-    document.getElementById('stop-confirm')?.style.display !== 'flex'
+    document.getElementById('stop-confirm')?.style.display !== 'flex' &&
+    !(selectedRoute === 'villard' && track.length - distanceM < 200)
   ),
 });
 window.veloRideCameras = rideCameras;
@@ -805,6 +808,64 @@ addEventListener('resize', () => {
 
 const camPos = new THREE.Vector3();
 const tmp = new THREE.Vector3();
+
+// Last 200 m of Villard: stay outside chalets and keep a clear view of the rider.
+function villardCameraBlocked(p) {
+  if (window._finishChalet && finishChaletInside(p, window._finishChalet, 1.85)) return true;
+  for (const h of window._villageChalets || []) {
+    if ((h.x - p.x) ** 2 + (h.z - p.z) ** 2 > 36 * 36) continue;
+    if (chaletInside(p, h, 2.15)) return true;
+  }
+  return false;
+}
+// Height that keeps the camera above the slope, including the near plane, and the
+// sight line to the rider. A hairpin can put a bank beside the camera even when
+// the point under the camera itself is the road.
+function villardFinishClearY(c, rider) {
+  let y = c.y;
+  if (!groundAt) return y;
+  y = Math.max(y, groundAt(c.x, c.z) + 1.7);
+  for (const [ox, oz] of [[1.45, 0], [-1.45, 0], [0, 1.45], [0, -1.45], [1.1, 1.1], [-1.1, 1.1], [1.1, -1.1], [-1.1, -1.1]]) {
+    y = Math.max(y, groundAt(c.x + ox, c.z + oz) + 0.5);
+  }
+  const ty = rider.y + 1.15;
+  for (const t of [0.28, 0.52, 0.78]) {
+    const hx = c.x + (rider.x - c.x) * t, hz = c.z + (rider.z - c.z) * t;
+    const need = groundAt(hx, hz) + 0.45;
+    y = Math.max(y, (need - ty * t) / (1 - t));
+  }
+  return y;
+}
+function villardFinishSafe(c, rider) {
+  const p = { x: c.x, y: villardFinishClearY(c, rider), z: c.z };
+  if (villardCameraBlocked(p)) return null;
+  return p;
+}
+function chooseVillardFinishCamera(pos, dir, distanceM) {
+  // Sit behind the rider along the current direction. Sampling an earlier track
+  // point walks around a hairpin and parks the camera beside the rider, in the bank.
+  const nx = -dir.z, nz = dir.x;
+  const tries = [];
+  for (const back of [CHASE_BACK, 7.4, 9.2, 11.5]) {
+    for (const side of [0, 2.3, -2.3, 3.6, -3.6]) {
+      tries.push({
+        x: pos.x - dir.x * back + nx * side,
+        y: pos.y + CHASE_UP,
+        z: pos.z - dir.z * back + nz * side,
+      });
+    }
+  }
+  for (const back of [8, 12, 16]) {
+    const base = sampleTrack(track, Math.max(0, distanceM - back));
+    tries.push({ x: base.pos.x, y: base.pos.y + CHASE_UP, z: base.pos.z });
+  }
+  for (const c of tries) {
+    const safe = villardFinishSafe(c, pos);
+    if (safe) return safe;
+  }
+  return { x: pos.x - dir.x * CHASE_BACK, y: pos.y + CHASE_UP + 1.4, z: pos.z - dir.z * CHASE_BACK };
+}
+
 function tick(forcedDt) {
   const dt = forcedDt != null ? Math.max(0, +forcedDt) : Math.min(clock.getDelta(), 0.1);
   if (window._hlActive || (window._manualTick && forcedDt == null)) {
@@ -1003,11 +1064,20 @@ function tick(forcedDt) {
     hud.grade.textContent = gradePct.toFixed(1);
     hud.alt.textContent = Math.round(pos.y); // altitude GPX (lissée) à la position actuelle
     if (hud.dist) hud.dist.textContent = `${(distanceM / 1000).toFixed(2)} / ${(track.length / 1000).toFixed(1)}`;
-    // Caméra chase lissée
-    const ahead = sampleTrack(track, distanceM + 15).pos;
-    tmp.set(pos.x - dir.x * CHASE_BACK, pos.y + CHASE_UP, pos.z - dir.z * CHASE_BACK);
-    camPos.lerp(tmp, 1 - Math.exp(-dt * 4));
-    if (groundAt) {
+    // Caméra chase lissée. Last 200 m of Villard: keep the rider in frame and stay out of the chalet.
+    const finishApproach = selectedRoute === 'villard' && track.length - distanceM < 200;
+    const lookM = finishApproach ? 4.5 : 15;
+    const ahead = sampleTrack(track, Math.min(track.length - 0.05, distanceM + lookM)).pos;
+    if (finishApproach) {
+      const target = chooseVillardFinishCamera(pos, dir, distanceM);
+      tmp.set(target.x, target.y, target.z);
+      if (!villardFinishSafe(camPos, pos)) camPos.copy(tmp);
+      else camPos.lerp(tmp, 1 - Math.exp(-dt * 8));
+    } else {
+      tmp.set(pos.x - dir.x * CHASE_BACK, pos.y + CHASE_UP, pos.z - dir.z * CHASE_BACK);
+      camPos.lerp(tmp, 1 - Math.exp(-dt * 4));
+    }
+    if (groundAt && !finishApproach) {
       // caméra jamais dans la pente, et ligne de vue caméra→cycliste dégagée (relief entre les deux)
       let minY = groundAt(camPos.x, camPos.z) + 2.5;
       const ty = pos.y + 1.2;
@@ -1017,12 +1087,19 @@ function tick(forcedDt) {
       }
       camPos.y = Math.max(camPos.y, Math.min(minY, pos.y + 25));
     }
+    if (finishApproach) {
+      const safe = villardFinishSafe(camPos, pos) || chooseVillardFinishCamera(pos, dir, distanceM);
+      camPos.set(safe.x, safe.y, safe.z);
+    }
     camera.position.copy(camPos);
-    chaseLook.set(ahead.x, ahead.y + 1, ahead.z);
+    if (finishApproach) chaseLook.set(pos.x, pos.y + 1.2, pos.z);
+    else chaseLook.set(ahead.x, ahead.y + 1, ahead.z);
     camera.lookAt(chaseLook);
     if (homeIntro) homeIntro.update(dt);
     else if (homeArrival) homeArrival.update(dt); // the Welcome-home shot owns the camera
-    else {
+    else if (finishApproach) {
+      // Last 200 m: hold the chase so a side shot cannot lose the rider or enter a chalet.
+    } else {
       rideCameras.update(dt, {
         distanceM, gradePct, speed: physV,
         chaseP: camPos, chaseL: chaseLook,
@@ -1139,6 +1216,14 @@ function teleportTo(wx, wz) {
 
 // Debug console : veloTeleportKm(12.5)
 window.veloTeleportKm = (km) => { if (!track) return; const sm = sampleTrack(track, km * 1000); teleportTo(sm.pos.x, sm.pos.z); };
+// Debug seek by ridden distance. Needed on the Croisic loop, where a map click can snap to the other leg.
+window.veloSeekKm = (km) => {
+  if (!track) return 0;
+  distanceM = Math.max(0, Math.min(track.length - 0.05, km * 1000));
+  const sm = sampleTrack(track, distanceM);
+  camPos.set(sm.pos.x - sm.dir.x * CHASE_BACK, sm.pos.y + CHASE_UP, sm.pos.z - sm.dir.z * CHASE_BACK);
+  return distanceM;
+};
 window.veloGetDistance = () => distanceM;
 window.veloViewFinishChalet = (distance = 20) => {
   const f = window._finishChalet;
@@ -1293,7 +1378,7 @@ function loadRoute() {
         .then(villagesData => {
           console.log(`Village data loaded: ${villagesData.length} entries`);
           const beforeSigns = new Set(scene.children);
-          villageSigns = placeVillageSigns(scene, track, villagesData, terrain.heightAt);
+          villageSigns = placeVillageSigns(scene, track, villagesData, terrain.heightAt, { compact: selectedRoute === 'villard' });
           if (route.cullSigns) {   // perf (côte) : panneaux masqués au-delà de 400 m
             const added = scene.children.filter((c) => !beforeSigns.has(c));
             (window._coastUpdaters = window._coastUpdaters || []).push((cam) => { for (const g of added) g.visible = Math.hypot(g.position.x - cam.position.x, g.position.z - cam.position.z) < 400; });

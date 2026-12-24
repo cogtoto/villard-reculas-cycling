@@ -72,10 +72,10 @@ function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { 
 // v0.5.70: hide 'sortie d'agglomération' (crossed-out) signs on every route
 const SHOW_EXIT_SIGNS = false;
 
-function createSignPost(name, isEntry = true, key = '') {
+function createSignPost(name, isEntry = true, key = '', scale = 1) {
   const group = new THREE.Group();
   const at = signAtlas(name);
-  const SW = 2.9, SH = SW * at.aspect, PY = 1.55 + SH / 2, T = 0.14;
+  const SW = 2.9 * scale, SH = SW * at.aspect, PY = 1.55 * Math.min(1, scale + 0.15) + SH / 2, T = 0.14;
   let rnd = hash(name + key); const r = () => { rnd = (rnd * 1664525 + 1013904223) >>> 0; return rnd / 4294967296; };
   const b = new B();
   // chunky red-rimmed panel (rounded, bevelled extrusion)
@@ -140,7 +140,11 @@ function createSignPost(name, isEntry = true, key = '') {
 }
 
 // Place village signs along the track using OSM data with entry/exit km
-export function placeVillageSigns(scene, track, villagesData, groundHeightFn) {
+export function placeVillageSigns(scene, track, villagesData, groundHeightFn, opts = {}) {
+  const compact = !!opts.compact;
+  const signScale = compact ? 0.96 : 1;
+  const sideM = compact ? 6.3 : 4.5;
+  const leadM = compact ? 14 : 0;
   const signs = [];
   
   // Use track.pts for the actual track points
@@ -207,11 +211,11 @@ export function placeVillageSigns(scene, track, villagesData, groundHeightFn) {
           const perpX = dz / len;   // Perpendicular right
           const perpZ = -dx / len;
           
-          const signX = signPt.x + perpX * 4.5;
-          const signZ = signPt.z + perpZ * 4.5;
+          const signX = signPt.x + perpX * sideM;
+          const signZ = signPt.z + perpZ * sideM;
           const signY = groundHeightFn(signX, signZ) + 0.1;
           
-          const entrySign = createSignPost(village.name, false, 'e' + village.entry_km);
+          const entrySign = createSignPost(village.name, false, 'e' + village.entry_km, signScale);
           entrySign.position.set(signX, signY, signZ);
           
           // Orient sign to face approaching rider (perpendicular to road, facing back toward spawn)
@@ -242,9 +246,16 @@ export function placeVillageSigns(scene, track, villagesData, groundHeightFn) {
         }
       }
     } else if (entryIdx > 0) {
-      // Normal entry sign placement (not at spawn)
-      const entryPt = samples[entryIdx];
-      const prevPt = samples[Math.max(0, entryIdx - 5)];
+      // Normal entry sign placement (not at spawn). Compact routes set the panel ahead
+      // of the entry and farther from the centreline so the chase camera keeps it in frame.
+      let placeIdx = entryIdx;
+      if (leadM > 0) {
+        const want = Math.min(totalDist - 1, entryDistM + leadM);
+        const found = cumDist.findIndex((d) => d >= want);
+        if (found > 0) placeIdx = found;
+      }
+      const entryPt = samples[placeIdx];
+      const prevPt = samples[Math.max(0, placeIdx - 5)];
       
       // Calculate direction vector (approach direction)
       const dx = entryPt.x - prevPt.x;
@@ -256,11 +267,11 @@ export function placeVillageSigns(scene, track, villagesData, groundHeightFn) {
         const perpX = dz / len;
         const perpZ = -dx / len;
         
-        const signX = entryPt.x + perpX * 4.5;
-        const signZ = entryPt.z + perpZ * 4.5;
+        const signX = entryPt.x + perpX * sideM;
+        const signZ = entryPt.z + perpZ * sideM;
         const signY = groundHeightFn(signX, signZ) + 0.1;
         
-        const entrySign = createSignPost(village.name, false, 'e' + village.entry_km);
+        const entrySign = createSignPost(village.name, false, 'e' + village.entry_km, signScale);
         entrySign.position.set(signX, signY, signZ);
         
         // Orient sign to face approaching rider (toward prevPt direction)
@@ -298,11 +309,11 @@ export function placeVillageSigns(scene, track, villagesData, groundHeightFn) {
         const perpX = dz / len;
         const perpZ = -dx / len;
         
-        const signX = exitPt.x + perpX * 4.5;
-        const signZ = exitPt.z + perpZ * 4.5;
+        const signX = exitPt.x + perpX * sideM;
+        const signZ = exitPt.z + perpZ * sideM;
         const signY = groundHeightFn(signX, signZ) + 0.1;
         
-        const exitSign = createSignPost(village.name, true, 'x' + village.exit_km);
+        const exitSign = createSignPost(village.name, true, 'x' + village.exit_km, signScale);
         exitSign.position.set(signX, signY, signZ);
         
         // Orient sign to face departing rider (toward nextPt direction, rider's leaving direction)

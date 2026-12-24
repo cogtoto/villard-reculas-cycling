@@ -567,12 +567,122 @@ export function planChaletPlacements(track, terrain, {
     }
   }
 
+  // Isolated chalets on the open mid-climb, close enough to read from the chase camera.
+  // A few sites are fixed around 5.5–6.4 km so that stretch is never an empty slope.
+  let isolated = 0;
+  const isolatedAt = [5480, 5860, 6280, 6720, 7160, 7640, 8120, 8680];
+  for (const dist of isolatedAt) {
+    if (dist > length - 1100 || isolated >= 8) break;
+    let idx = 0;
+    for (let j = 0; j < cum.length; j++) {
+      if (cum[j] >= dist) { idx = j; break; }
+    }
+    const pt = pts[idx];
+    const nextPt = pts[Math.min(idx + 5, pts.length - 1)];
+    const tx = nextPt.x - pt.x, tz = nextPt.z - pt.z;
+    const tlen = Math.hypot(tx, tz) || 1;
+    let placed = false;
+    for (let k = 0; k < 12 && !placed; k++) {
+      const side = (isolated + k) % 2 === 0 ? 1 : -1;
+      const offset = 19 + (k % 4) * 1.6;
+      const along = ((k % 3) - 1) * 4;
+      const x = pt.x - (tz / tlen) * side * offset + (tx / tlen) * along;
+      const z = pt.z + (tx / tlen) * side * offset + (tz / tlen) * along;
+      if ((x - finish.x) ** 2 + (z - finish.z) ** 2 < 320 * 320) continue;
+      const variantIdx = isolated % VARIANTS.length;
+      const rot = facingRoad(x, z) + (rng() - 0.5) * 0.2;
+      if (terrain.slopeAt(x, z) > 0.72) continue;
+      if (terrain.waterAt && terrain.waterAt(x, z)) continue;
+      const zone = terrain.classify ? terrain.classify(x, z) : '';
+      if (zone === 'rock' || zone === 'snow') continue;
+      if (footprintMinDist(x, z, rot, VARIANTS[variantIdx].W, VARIANTS[variantIdx].D, terrain.distTo) < 11) continue;
+      let clash = false;
+      for (const other of list) {
+        if ((other.x - x) ** 2 + (other.z - z) ** 2 < 16 * 16) { clash = true; break; }
+      }
+      if (clash) continue;
+      add(x, z, rot, variantIdx);
+      placed = true;
+      isolated++;
+    }
+  }
+
   return { list, village: villageCount, hamlets: list.length - villageCount };
+}
+
+// The finish street is a chase-camera corridor. A wall 2 m off the centreline
+// hides the rider even when the camera itself stays outside the building.
+const FINISH_APPROACH_M = 280;
+const FINISH_ROAD_CLEAR = 6.4;
+
+function finishRoadClearance(h, roadPts) {
+  const W = h.W * (h.sx || 1);
+  const D = h.D * (h.sz || 1);
+  const { hw, hd } = footprintHalf(W, D);
+  const samples = [[0, 0], [-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], [0, hd], [0, -hd], [hw, 0], [-hw, 0]];
+  let min = Infinity;
+  for (const [lx, lz] of samples) {
+    const p = footprintWorld(h.x, h.z, h.rot || 0, lx, lz);
+    for (const r of roadPts) {
+      const d = Math.hypot(p.x - r.x, p.z - r.z);
+      if (d < min) min = d;
+    }
+  }
+  return min;
+}
+
+function clearFinishApproachChalets(list, track, terrain) {
+  const { pts, cum, length } = track;
+  if (!pts?.length) return;
+  const from = Math.max(0, length - FINISH_APPROACH_M);
+  const roadPts = [];
+  for (let i = 0; i < pts.length; i++) if (cum[i] >= from) roadPts.push(pts[i]);
+  if (roadPts.length < 2) return;
+  const nearest = (x, z) => {
+    let best = roadPts[0], bd = Infinity;
+    for (const p of roadPts) {
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  };
+  for (const h of list) {
+    if (nearest(h.x, h.z) && Math.hypot(h.x - nearest(h.x, h.z).x, h.z - nearest(h.x, h.z).z) > 42) continue;
+    for (let n = 0; n < 10; n++) {
+      const d = finishRoadClearance(h, roadPts);
+      if (d >= FINISH_ROAD_CLEAR) break;
+      const road = nearest(h.x, h.z);
+      let nx = h.x - road.x, nz = h.z - road.z;
+      const len = Math.hypot(nx, nz);
+      if (len < 0.05) {
+        const i = Math.max(1, roadPts.indexOf(road));
+        const a = roadPts[Math.min(i, roadPts.length - 1)];
+        const b = roadPts[Math.max(0, i - 1)];
+        nx = -(a.z - b.z); nz = a.x - b.x;
+      }
+      const L = Math.hypot(nx, nz) || 1;
+      const push = FINISH_ROAD_CLEAR - d + 0.25;
+      h.x += (nx / L) * push;
+      h.z += (nz / L) * push;
+    }
+    if (terrain?.heightAt) {
+      const W = h.W * (h.sx || 1);
+      const D = h.D * (h.sz || 1);
+      const { hw, hd } = footprintHalf(W, D);
+      let y = Infinity;
+      for (const [lx, lz] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], [0, 0]]) {
+        const p = footprintWorld(h.x, h.z, h.rot || 0, lx, lz);
+        y = Math.min(y, terrain.heightAt(p.x, p.z));
+      }
+      if (Number.isFinite(y)) h.y = y;
+    }
+  }
 }
 
 export function addChalets(scene, track, terrain, opts = {}) {
   seed = 4242;
   const { list, village, hamlets } = planChaletPlacements(track, terrain, opts);
+  clearFinishApproachChalets(list, track, terrain);
   window._villardChalets = { village, hamlets, total: list.length, ign: !!(opts.ignBuildings && opts.ignBuildings.length) };
 
   console.log(`Placed ${village} chalets in the finish village`);
@@ -648,4 +758,57 @@ export function addChalets(scene, track, terrain, opts = {}) {
   if (terrain.houses) terrain.houses.push(...list);
   if (typeof window !== 'undefined') window._villageChalets = list;
   return { village, hamlets, list };
+}
+
+// Mesh is placed at h.y. IGN instances scale the variant in X/Z only, including the eaves.
+function chaletMetrics(h) {
+  const v = VARIANTS[h?.variant] || VARIANTS[1];
+  const sx = h?.sx || ((h?.W || v.W) / v.W);
+  const sz = h?.sz || ((h?.D || v.D) / v.D);
+  const roofH = (v.D / 2) * Math.tan(v.roofPitch);
+  return {
+    hw: (v.W / 2 + 2.15) * sx,
+    hd: (v.D / 2 + 2.25) * sz,
+    y0: (h?.y || 0) - 6.4,
+    y1: (h?.y || 0) + 0.35 + v.baseH + v.upperH + roofH + 0.7,
+  };
+}
+
+export function chaletInside(pos, h, pad = 1.2) {
+  if (!pos || !h) return false;
+  const m = chaletMetrics(h);
+  if (pos.y < m.y0 || pos.y > m.y1 + pad * 0.15) return false;
+  const cosR = Math.cos(h.rot || 0), sinR = Math.sin(h.rot || 0);
+  const dx = pos.x - h.x, dz = pos.z - h.z;
+  const lx = dx * cosR - dz * sinR;
+  const lz = dx * sinR + dz * cosR;
+  return Math.abs(lx) < m.hw + pad && Math.abs(lz) < m.hd + pad;
+}
+
+// Keep a camera outside village chalets, including roof overhang and the front balcony.
+export function clampOutsideVillageChalets(pos, chalets, pad = 1.2) {
+  if (!pos || !chalets || !chalets.length) return pos;
+  for (let pass = 0; pass < 4; pass++) {
+    for (const h of chalets) {
+      if ((h.x - pos.x) ** 2 + (h.z - pos.z) ** 2 > 48 * 48) continue;
+      if (!chaletInside(pos, h, pad)) continue;
+      const m = chaletMetrics(h);
+      const hw = m.hw + pad, hd = m.hd + pad;
+      const cosR = Math.cos(h.rot || 0), sinR = Math.sin(h.rot || 0);
+      const dx = pos.x - h.x, dz = pos.z - h.z;
+      let lx = dx * cosR - dz * sinR;
+      let lz = dx * sinR + dz * cosR;
+      const exits = [
+        { d: lx + hw, apply: () => { lx = -hw; } },
+        { d: hw - lx, apply: () => { lx = hw; } },
+        { d: lz + hd, apply: () => { lz = -hd; } },
+        { d: hd - lz, apply: () => { lz = hd; } },
+      ];
+      exits.sort((a, b) => a.d - b.d);
+      exits[0].apply();
+      pos.x = h.x + lx * cosR + lz * sinR;
+      pos.z = h.z - lx * sinR + lz * cosR;
+    }
+  }
+  return pos;
 }
