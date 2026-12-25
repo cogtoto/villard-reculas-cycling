@@ -1,6 +1,6 @@
 # Virtual Cycling — Villard-Reculas & Normandy
 
-3D virtual cycling app for Android that connects to your home trainer via Bluetooth. Ride through realistic terrain with physics-based simulation.
+3D virtual cycling app that runs in the browser and connects to your home trainer via Bluetooth. Ride through realistic terrain with physics-based simulation.
 
 ## Routes
 
@@ -18,17 +18,16 @@ Choose between two real GPS routes:
 - **Elevation**: 120–185 m (~147 m gain)
 - **Scenery**: Bocage landscape, half-timbered houses, apple orchards, grazing cows
 
-## Download & Install (Android)
+## Play
 
-1. **Download the APK** from the [Releases page](https://github.com/cogtoto/villard-reculas-cycling/releases)
-2. **Enable "Install from unknown sources"** in your Android settings
-3. **Install** the APK file
-4. **Rotate to landscape mode** for the best experience
-5. **Enter your FTP** (Functional Threshold Power)
-6. **Choose your route** (Villard-Reculas or Normandy)
-7. **Connect your HomeTrainer** via Bluetooth (supports FTMS, Cycling Power, and Cadence/Speed sensors)
-8. **Use +/− buttons** to shift gears during your ride
-9. **Press Stop** when finished to see your ride summary
+1. **Open the game** in Chrome or Edge: [https://velo.cogtoto.dev/](https://velo.cogtoto.dev/)
+2. **Enter your FTP** (Functional Threshold Power)
+3. **Choose your route** (Villard-Reculas or Normandy)
+4. **Connect your HomeTrainer** via Bluetooth (supports FTMS, Cycling Power, and Cadence/Speed sensors), or use the Android companion app to relay sensors from your phone
+5. **Use +/− buttons** to shift gears during your ride
+6. **Press Stop** when finished to see your ride summary
+
+The game is a web application. There is no Android build of the game. The Android companion app remains available separately (`companion/`).
 
 ## Features
 
@@ -48,9 +47,9 @@ Choose between two real GPS routes:
 npm install
 npm run dev          # Development server
 npm run build        # Production build
-npm run android:sync # Sync to Android
-npm run android:apk  # Build debug APK
 ```
+
+Companion Android build: see `companion/README.md`.
 
 ## Credits
 
