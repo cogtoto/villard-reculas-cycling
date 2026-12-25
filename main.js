@@ -36,7 +36,7 @@ import { addOffshoreLandmarks } from './coast-landmarks.js';
 import { createCoastAerial } from './coast-aerial.js';
 import { addCoastTown } from './coast-town.js';
 import { preloadCoast, buildCoastTerrain, coastAtmosphere, recolorVerges, addCoastRocks, addCoastBuildings, addCoastVegetation, COAST_ZONE_COLORS } from './coast.js';
-import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
+import { createFTPRampTest, createSweetSpotWorkout, createExplosiveWorkout, createVariedThresholdWorkout, getCurrentInterval, detectRampTestFailure, calculateEstimatedFTP, calculateBestMinutePower, getWorkoutProfile, getWorkoutLegendZones, getPowerZoneFromWatts, POWER_ZONES, formatTime } from './workouts.js';
 import { Capacitor } from '@capacitor/core';
 import { buildTcx, saveFile, saveBlob, triggerBrowserDownload, toLatLon } from './export.js';
 import { version as APP_VERSION } from './package.json';
@@ -163,10 +163,14 @@ let selectedRoute = localStorage.getItem(ROUTE_KEY) || 'villard';
 let selectedMode = 'free'; // 'free', 'ftp-ramp-test', 'sweet-spot', 'explosive-power'
 let currentWorkout = null;
 let workoutStartTime = 0;
-let powerHistory = []; // For FTP test
-let cadenceHistory = []; // For FTP test failure detection
+let powerHistory = []; // Recent samples for FTP test failure detection
+let cadenceHistory = []; // Recent samples for FTP test failure detection
+let ftpTestSamples = []; // Whole-test power, about one sample per second
+let ftpLastSampleSecond = -1;
 let ftpTestConfirmShown = false; // Prevent multiple prompts
 let ftpTestRecoveryTarget = 0; // Store ERG target when showing prompt
+let proposedFtpW = null; // Number proposed on the result screen; never written until Save
+let ridePauseElapsed = 0; // Ride clock frozen while the summary or FTP result is open
 
 // --- FTP & zones de puissance Coggan (modifier ici) ---
 const FTP_KEY = 'vv.ftp';
@@ -610,17 +614,24 @@ function showStats(label = 'ride paused') {
   if (box) { box.scrollTop = 0; box.focus({ preventScroll: true }); }
   renderPhotoThumbs(document.getElementById('ride-photos'), ridePhotos.getPhotos());
 }
+function pauseRideClock() {
+  if (!rideStarted) return;
+  rideStarted = false;
+  ridePauseElapsed = rideStartTime > 0 ? (performance.now() - rideStartTime) / 1000 : 0;
+}
+
+function openRideSummaryAfterFtpChoice() {
+  pauseRideClock();
+  showStats();
+}
+
 {
   const $ = (id) => document.getElementById(id), confirmBox = $('stop-confirm');
   let wasRiding = false;
-  let pauseTime = 0;
-  let pausedElapsed = 0;
   $('stop-btn').onclick = () => {
     if (!rideStarted) return;
     wasRiding = true;
-    rideStarted = false;
-    pauseTime = performance.now();
-    pausedElapsed = (pauseTime - rideStartTime) / 1000;
+    pauseRideClock();
     confirmBox.style.display = 'flex';
   };
   $('stop-no').onclick = () => {
@@ -628,7 +639,7 @@ function showStats(label = 'ride paused') {
     rideStarted = wasRiding;
     if (rideStarted) {
       // Adjust start time to account for pause duration
-      rideStartTime = performance.now() - (pausedElapsed * 1000);
+      rideStartTime = performance.now() - (ridePauseElapsed * 1000);
     }
   };
   $('stop-yes').onclick = () => {
@@ -639,7 +650,7 @@ function showStats(label = 'ride paused') {
     $('stats').style.display = 'none';
     rideStarted = true;
     // Adjust start time to account for pause duration
-    rideStartTime = performance.now() - (pausedElapsed * 1000);
+    rideStartTime = performance.now() - (ridePauseElapsed * 1000);
   };
   $('stats-end').onclick = () => location.reload(); // retour à l'écran d'accueil, nouvelle sortie
   $('stats-garmin').onclick = async () => {
@@ -873,6 +884,14 @@ function tick(forcedDt) {
     return;
   } // highlight video and the demo recorder render their own frames
   if (track) {
+    if (window._lockPower) {
+      state.watts = window._lockPower.watts;
+      if (window._lockPower.cadence != null) state.cadence = window._lockPower.cadence;
+      state.source = window._lockPower.source || 'debug';
+      hud.watts.textContent = Math.round(state.watts);
+      hud.cadence.textContent = Math.round(state.cadence);
+      hud.source.textContent = state.source;
+    }
     // Workout logic
     if (currentWorkout && workoutStartTime > 0) {
       const elapsed = (performance.now() - workoutStartTime) / 1000;
@@ -881,10 +900,13 @@ function tick(forcedDt) {
       if (!current) {
         // Workout complete!
         console.log('Workout complete!');
-        stopERGMode();
-        currentWorkout = null;
-        document.getElementById('workout-hud').style.display = 'none';
-        // TODO: Show summary with FTP estimate if test
+        if (currentWorkout.isTest) {
+          finishFtpTest(elapsed);
+        } else {
+          stopERGMode();
+          currentWorkout = null;
+          document.getElementById('workout-hud').style.display = 'none';
+        }
       } else {
         // Update workout HUD
         document.getElementById('interval-name').textContent = current.interval.name;
@@ -901,13 +923,13 @@ function tick(forcedDt) {
         // Also send via sensors (for companion or direct BLE)
         sensors.setTargetPower(current.currentTarget);
         
-        // Record power/cadence history for FTP test
+        // Recent samples stay on the render cadence, for failure detection only
         powerHistory.push(state.watts || 0);
         cadenceHistory.push(state.cadence || 0);
-        
-        // Keep only last 60 samples (for failure detection)
         if (powerHistory.length > 60) powerHistory.shift();
         if (cadenceHistory.length > 60) cadenceHistory.shift();
+
+        if (currentWorkout.isTest) recordFtpTestSample(elapsed);
         
         // Coaching messages
         const elapsedInInterval = current.interval.duration - current.intervalRemaining;
@@ -975,14 +997,6 @@ function tick(forcedDt) {
     }
     
     // Physique : P = air + roulement + gravité, sur la pente réelle du GPX (inertie incluse)
-    if (window._lockPower) {
-      state.watts = window._lockPower.watts;
-      if (window._lockPower.cadence != null) state.cadence = window._lockPower.cadence;
-      state.source = window._lockPower.source || 'debug';
-      hud.watts.textContent = Math.round(state.watts);
-      hud.cadence.textContent = Math.round(state.cadence);
-      hud.source.textContent = state.source;
-    }
     const here = sampleTrack(track, distanceM);
     physV = (homeIntro || homeArrival) ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y, playerBike());
     hud.speed.textContent = (physV * 3.6).toFixed(1);
@@ -1404,6 +1418,7 @@ function loadRoute() {
       const startWorkout = () => { if (currentWorkout) {
         console.log('Starting workout:', currentWorkout.name);
         workoutStartTime = performance.now();
+        resetFtpTestHistory();
         resetCoachingTimer(); // Initialize coaching message timing
         startERGMode().then(success => {
           if (success) {
@@ -1550,34 +1565,74 @@ function hideFTPTestConfirm() {
   document.getElementById('ftp-test-confirm-modal').style.display = 'none';
 }
 
-// Show FTP test results screen
-function showFTPResults(estimatedFTP, peak1MinPower, reason = 'Test complete') {
+function resetFtpTestHistory() {
+  powerHistory = [];
+  cadenceHistory = [];
+  ftpTestSamples = [];
+  ftpLastSampleSecond = -1;
+  ftpTestConfirmShown = false;
+  ftpTestRecoveryTarget = 0;
+  proposedFtpW = null;
+}
+
+function recordFtpTestSample(elapsed) {
+  const second = Math.floor(Math.max(0, elapsed));
+  if (second <= ftpLastSampleSecond) return;
+  const watts = Number(state.watts) || 0;
+  for (let s = ftpLastSampleSecond + 1; s <= second; s++) ftpTestSamples.push(watts);
+  ftpLastSampleSecond = second;
+}
+
+function finishFtpTest(elapsed) {
+  if (elapsed != null) recordFtpTestSample(elapsed);
+  const estimatedFTP = calculateEstimatedFTP(ftpTestSamples);
+  const peak1MinPower = calculateBestMinutePower(ftpTestSamples);
+  currentWorkout = null;
+  workoutStartTime = 0;
+  hideFTPTestConfirm();
+  showFTPResults(estimatedFTP, peak1MinPower);
+}
+
+// Show FTP test results screen. Does not write FTP.
+function showFTPResults(estimatedFTP, peak1MinPower) {
   const oldFTP = FTP_W;
-  const diff = estimatedFTP - oldFTP;
-  const diffSign = diff > 0 ? '+' : '';
-  
-  // Update modal values
-  document.getElementById('ftp-new-value').textContent = `${estimatedFTP}W`;
+  const hasProposal = Number.isFinite(estimatedFTP);
+  proposedFtpW = hasProposal ? estimatedFTP : null;
+
+  const tooShort = document.getElementById('ftp-too-short-msg');
+  const proposalBlock = document.getElementById('ftp-proposal-block');
+  const saveBtn = document.getElementById('ftp-save-btn');
   document.getElementById('ftp-old-value').textContent = `${oldFTP}W`;
-  document.getElementById('ftp-diff-value').textContent = `${diffSign}${diff}W`;
-  document.getElementById('ftp-diff-value').style.color = diff > 0 ? '#27ae60' : diff < 0 ? '#e74c3c' : '#95a5a6';
-  document.getElementById('ftp-peak-value').textContent = `${peak1MinPower}W`;
-  
-  // Show coaching message
-  let message = `Test complete! Estimated FTP: ${estimatedFTP}W`;
-  if (diff > 0) {
-    message = `🎉 Great job! New FTP: ${estimatedFTP}W (+${diff}W improvement!)`;
-  } else if (diff < 0) {
-    message = `FTP estimated at ${estimatedFTP}W (${diff}W from previous)`;
+
+  if (hasProposal) {
+    const diff = estimatedFTP - oldFTP;
+    const diffSign = diff > 0 ? '+' : '';
+    document.getElementById('ftp-new-value').textContent = `${estimatedFTP}W`;
+    document.getElementById('ftp-diff-value').textContent = `${diffSign}${diff}W`;
+    document.getElementById('ftp-diff-value').style.color = diff > 0 ? '#27ae60' : diff < 0 ? '#e74c3c' : '#95a5a6';
+    document.getElementById('ftp-peak-value').textContent = peak1MinPower == null ? '—' : `${peak1MinPower}W`;
+    if (tooShort) tooShort.style.display = 'none';
+    if (proposalBlock) proposalBlock.style.display = '';
+    if (saveBtn) saveBtn.style.display = '';
+    let message = `Test complete! Estimated FTP: ${estimatedFTP}W`;
+    if (diff > 0) message = `🎉 Great job! New FTP: ${estimatedFTP}W (+${diff}W improvement!)`;
+    else if (diff < 0) message = `FTP estimated at ${estimatedFTP}W (${diff}W from previous)`;
+    showCoachingMessage(message, false);
+  } else {
+    document.getElementById('ftp-new-value').textContent = '—';
+    document.getElementById('ftp-diff-value').textContent = '—';
+    document.getElementById('ftp-diff-value').style.color = '#95a5a6';
+    document.getElementById('ftp-peak-value').textContent = '—';
+    if (tooShort) tooShort.style.display = 'block';
+    if (proposalBlock) proposalBlock.style.display = 'none';
+    if (saveBtn) saveBtn.style.display = 'none';
+    showCoachingMessage('Test too short — keeping current FTP', false);
   }
-  showCoachingMessage(message, false);
-  
-  // Show modal
+
   document.getElementById('ftp-results-modal').style.display = 'flex';
-  
-  // Stop ERG and hide workout HUD
   stopERGMode();
   document.getElementById('workout-hud').style.display = 'none';
+  pauseRideClock();
 }
 
 // FTP Test Confirmation dialog button handlers
@@ -1587,10 +1642,8 @@ const ftpTestContinueBtn = document.getElementById('ftp-test-continue-btn');
 if (ftpTestEndBtn) {
   ftpTestEndBtn.onclick = () => {
     hideFTPTestConfirm();
-    // End the test and calculate FTP
-    const estimatedFTP = calculateEstimatedFTP(powerHistory);
-    const peak1MinPower = Math.round(Math.max(...powerHistory.slice(-60)));
-    showFTPResults(estimatedFTP, peak1MinPower, 'Test ended by user');
+    const elapsed = workoutStartTime > 0 ? (performance.now() - workoutStartTime) / 1000 : 0;
+    finishFtpTest(elapsed);
   };
 }
 
@@ -1613,13 +1666,14 @@ const ftpKeepBtn = document.getElementById('ftp-keep-btn');
 
 if (ftpSaveBtn) {
   ftpSaveBtn.onclick = () => {
-    const newFTP = parseInt(document.getElementById('ftp-new-value').textContent);
-    FTP_W = newFTP;
+    if (!Number.isFinite(proposedFtpW)) return;
+    FTP_W = proposedFtpW;
     localStorage.setItem(FTP_KEY, String(FTP_W));
     document.getElementById('ftp').textContent = FTP_W;
     document.getElementById('ftp-results-modal').style.display = 'none';
     showCoachingMessage(`✓ FTP saved: ${FTP_W}W`, false);
     currentWorkout = null;
+    openRideSummaryAfterFtpChoice();
   };
 }
 
@@ -1628,6 +1682,7 @@ if (ftpKeepBtn) {
     document.getElementById('ftp-results-modal').style.display = 'none';
     showCoachingMessage('FTP unchanged - keeping current value', false);
     currentWorkout = null;
+    openRideSummaryAfterFtpChoice();
   };
 }
 
@@ -1636,9 +1691,8 @@ const stopTestBtn = document.getElementById('stop-test-btn');
 if (stopTestBtn) {
   stopTestBtn.onclick = () => {
     if (currentWorkout && currentWorkout.isTest) {
-      const estimatedFTP = calculateEstimatedFTP(powerHistory);
-      const peak1MinPower = Math.round(Math.max(...powerHistory.slice(-60)));
-      showFTPResults(estimatedFTP, peak1MinPower, 'Test stopped early');
+      const elapsed = workoutStartTime > 0 ? (performance.now() - workoutStartTime) / 1000 : 0;
+      finishFtpTest(elapsed);
     }
   };
 }

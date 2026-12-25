@@ -185,8 +185,9 @@
     <div id="ftp-results-modal" class="vv-modal" style="display:none">
       <div class="vv-box" style="max-width:500px;text-align:center">
         <h2 style="margin:0 0 16px;font-size:28px;color:#2e86de">🎉 FTP Test Complete!</h2>
+        <p id="ftp-too-short-msg" style="display:none;margin:0 0 16px;font-size:16px;line-height:1.5">This test was too short to estimate FTP. Keep your current FTP.</p>
         
-        <div style="background:rgba(46,134,222,0.12);padding:20px;border-radius:12px;margin:0 0 20px">
+        <div id="ftp-proposal-block" style="background:rgba(46,134,222,0.12);padding:20px;border-radius:12px;margin:0 0 20px">
           <div style="font-size:14px;opacity:0.75;margin-bottom:8px">Estimated FTP</div>
           <div id="ftp-new-value" style="font-size:48px;font-weight:700;color:#2e86de;margin-bottom:4px">—</div>
           <div style="font-size:13px;opacity:0.7">(75% of best 1-minute power)</div>
