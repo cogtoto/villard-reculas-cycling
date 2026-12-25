@@ -184,6 +184,7 @@ let draftHoldT = 0;
 let draftLastPct = -1;
 let FTP_W = Number(localStorage.getItem(FTP_KEY)) || 160; // saved locally, default 160 W
 let rideStarted = false;
+let lastRideAdvanceAt = 0; // wall clock of the last riding advance, so slow frames still count real time
 let arrivedFinish = false;
 let rideStartTime = 0; // Wall clock time when ride actually started
 {
@@ -617,6 +618,7 @@ function showStats(label = 'ride paused') {
 function pauseRideClock() {
   if (!rideStarted) return;
   rideStarted = false;
+  lastRideAdvanceAt = 0;
   ridePauseElapsed = rideStartTime > 0 ? (performance.now() - rideStartTime) / 1000 : 0;
 }
 
@@ -997,20 +999,35 @@ function tick(forcedDt) {
     }
     
     // Physique : P = air + roulement + gravité, sur la pente réelle du GPX (inertie incluse)
-    const here = sampleTrack(track, distanceM);
-    physV = (homeIntro || homeArrival) ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y, playerBike());
-    hud.speed.textContent = (physV * 3.6).toFixed(1);
+    // Pendant la sortie, rattraper le temps réel : le chrono HUD est mural, alors qu'une
+    // image lente ne doit pas réduire le résumé à quelques centièmes de seconde.
+    let here = sampleTrack(track, distanceM);
+    let rideSimDt = dt;
     if (rideStarted && !homeIntro && !homeArrival) {
-      // Initialize ride start time on first frame after scene loads
-      if (rideStartTime === 0) {
-        rideStartTime = performance.now();
+      if (rideStartTime === 0) rideStartTime = performance.now();
+      const nowRide = performance.now();
+      rideSimDt = lastRideAdvanceAt > 0 ? (nowRide - lastRideAdvanceAt) / 1000 : dt;
+      rideSimDt = Math.min(Math.max(0, rideSimDt), 30);
+      lastRideAdvanceAt = nowRide;
+      let remaining = rideSimDt;
+      while (remaining > 1e-4) {
+        const step = Math.min(0.1, remaining);
+        remaining -= step;
+        here = sampleTrack(track, distanceM);
+        physV = stepSpeed(physV, state.watts, here.gradePct, step, here.pos.y, playerBike());
+        const before = distanceM;
+        distanceM += physV * step;
+        recordStats(step, here);
+        if (homeFinish && before < homeFinish.d && distanceM >= homeFinish.d) {
+          startHomeArrival();
+          break;
+        }
       }
-      const before = distanceM;
-      distanceM += physV * dt;
-      recordStats(dt, here);
-      // Normandy: back at La Mare-Girouette at the end of the loop
-      if (homeFinish && before < homeFinish.d && distanceM >= homeFinish.d) startHomeArrival();
+    } else {
+      lastRideAdvanceAt = 0;
+      physV = (homeIntro || homeArrival) ? 0 : stepSpeed(physV, state.watts, here.gradePct, dt, here.pos.y, playerBike());
     }
+    hud.speed.textContent = (physV * 3.6).toFixed(1);
     // Update timer display using wall clock time for accuracy
     if (rideStartTime > 0) {
       const elapsedWallClock = (performance.now() - rideStartTime) / 1000;
@@ -1041,10 +1058,10 @@ function tick(forcedDt) {
     if (groundAt) { const nx = -dir.z * 2, nz = dir.x * 2;
       roadY = Math.max(pos.y, groundAt(pos.x, pos.z), groundAt(pos.x + nx, pos.z + nz), groundAt(pos.x - nx, pos.z - nz)); }
     rider.position.set(pos.x, roadY + 0.42, pos.z);
-    riderModel.update(dt, state.cadence, physV);
+    riderModel.update(rideSimDt, state.cadence, physV);
     if (peloton) {
       const riding = !!(rideStarted && !homeIntro && !homeArrival);
-      peloton.update(dt, distanceM, physV, riding);
+      peloton.update(rideSimDt, distanceM, physV, riding);
       draftRed = peloton.player.red;
       if (riding) {
         const a = 1 - Math.exp(-Math.min(dt, 0.25) / 0.4);
