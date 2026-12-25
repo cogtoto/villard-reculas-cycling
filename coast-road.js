@@ -23,16 +23,44 @@ function normalsOf(pts) {
   });
 }
 
-// Segments dessinables : on saute les points collés (dup) pour ne pas retracer
-// l'autre sens, ni tracer la diagonale au moment de la fusion.
-function liveIndices(pts) {
-  const idx = [];
-  for (let i = 0; i < pts.length - 1; i++) {
+// Segments dessinables. Les points collés (dup) ne sont pas retracés tant qu'ils
+// restent sur la chaussée déjà dessinée. Après la corniche, le retour peut rester
+// à plusieurs mètres de l'aller déplacé : ces tronçons reçoivent alors leur propre piste.
+function drawnSegmentMask(pts) {
+  const n = pts.length, cell = 40, grid = new Map(), key = (cx, cz) => cx + ',' + cz;
+  for (let i = 0; i < n - 1; i++) {
     if (pts[i].dup || pts[i + 1].dup) continue;
-    const k = i * 2;
-    idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+    const A = pts[i], B = pts[i + 1];
+    const x0 = Math.floor(Math.min(A.x, B.x) / cell), x1 = Math.floor(Math.max(A.x, B.x) / cell);
+    const z0 = Math.floor(Math.min(A.z, B.z) / cell), z1 = Math.floor(Math.max(A.z, B.z) / cell);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const kk = key(x, z);
+      (grid.get(kk) || grid.set(kk, []).get(kk)).push(i);
+    }
   }
-  return idx;
+  const distToDrawn = (x, z) => {
+    const cx = Math.floor(x / cell), cz = Math.floor(z / cell);
+    let best = Infinity;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      for (const id of grid.get(key(cx + i, cz + j)) || []) {
+        const A = pts[id], B = pts[id + 1];
+        const dx = B.x - A.x, dz = B.z - A.z, L2 = dx * dx + dz * dz || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / L2));
+        best = Math.min(best, Math.hypot(x - (A.x + dx * t), z - (A.z + dz * t)));
+      }
+    }
+    return best;
+  };
+  const draw = new Uint8Array(Math.max(0, n - 1));
+  let extra = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (!(pts[i].dup || pts[i + 1].dup)) { draw[i] = 1; continue; }
+    const mx = (pts[i].x + pts[i + 1].x) * 0.5, mz = (pts[i].z + pts[i + 1].z) * 0.5;
+    const far = Math.max(distToDrawn(mx, mz), distToDrawn(pts[i].x, pts[i].z), distToDrawn(pts[i + 1].x, pts[i + 1].z));
+    if (far > 2.2) { draw[i] = 1; extra++; }
+  }
+  draw.extra = extra;
+  return draw;
 }
 
 function ribbon(pts, cum, normals, offA, offB, yLift, uA, uB, vScale, index) {
@@ -159,7 +187,8 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   const nudged = nudgeOffBeach(pts, normals, terrain);
   if (nudged) normalsOf(pts).forEach((v, i) => { normals[i] = v; });
   const urban = urbanMask(track, terrain);
-  const live = liveIndices(pts);
+  const drawSeg = drawnSegmentMask(pts);
+  if (drawSeg.extra) console.log('Coast road: return segments drawn off the outbound ribbon', drawSeg.extra);
   const townIdx = [], countryIdx = [];
   // seaside pass: sides of the road that open onto dunes / beach get sandy verges (never on the asphalt)
   const sandy = { 1: new Uint8Array(n), '-1': new Uint8Array(n) };
@@ -172,7 +201,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   const dirt = dirtMask(track, terrain, normals, pts, cum);
   const dirtIdx = [], transIdx = [];
   for (let i = 0; i < n - 1; i++) {
-    if (pts[i].dup || pts[i + 1].dup) continue;
+    if (!drawSeg[i]) continue;
     const k = i * 2, tri = [k, k + 2, k + 1, k + 1, k + 2, k + 3];
     if (dirt.core[i] && dirt.core[i + 1]) dirtIdx.push(...tri);
     else if (dirt.band[i] || dirt.band[i + 1]) transIdx.push(...tri);
@@ -201,7 +230,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   function withoutDirt(idx) { const out = []; for (let q = 0; q < idx.length; q += 6) { const i = idx[q] / 2; if (dirt.core[i] && dirt.core[i + 1]) continue; out.push(...idx.slice(q, q + 6)); } return out; }
 
   for (let i = 0; i < n - 1; i++) {
-    if (pts[i].dup || pts[i + 1].dup) continue;
+    if (!drawSeg[i]) continue;
     const k = i * 2, tri = [k, k + 2, k + 1, k + 1, k + 2, k + 3];
     (urban[i] || urban[i + 1] ? townIdx : countryIdx).push(...tri);
   }
@@ -276,7 +305,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
       }
       const lists = [[], [], []];
       for (let i = 0; i < n - 1; i++) {
-        if (pts[i].dup || pts[i + 1].dup) continue;
+        if (!drawSeg[i]) continue;
         if (urban[i] && urban[i + 1]) continue;
         const k = i * 2; lists[!up[i] && sandy[s][i] ? 2 : up[i]].push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
       }
@@ -294,7 +323,7 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
   const apronPave = [], apronLawn = [];
   const stopLand = (k) => k === 7 || k === 1 || k === 2 || k === 8;
   for (let i = 0; i < n - 1; i++) {
-    if (pts[i].dup || pts[i + 1].dup) continue;
+    if (!drawSeg[i]) continue;
     const lon0 = terrain.toLL(pts[i].x, pts[i].z)[1], lon1 = terrain.toLL(pts[i + 1].x, pts[i + 1].z)[1];
     if (lon0 > -2.372 && lon1 > -2.372) continue;           // trop à l'est (Pornichet hors baie large)
     if (lon0 < -2.407 && lon1 < -2.407) continue;           // ouest de la baie
@@ -340,8 +369,8 @@ export function buildCoastRoad(scene, track, width = ROAD_WIDTH, terrain) {
     map: lawnTex(), roughness: 1, side, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
   }));
 
-  const townM = townIdx.length / 6, countryM = countryIdx.length / 6, liveM = live.length / 6;
-  const info = { town: townM | 0, country: countryM | 0, live: liveM | 0, apronPave: paveN, apronLawn: lawnN, dirt: dirt.info, dirtCalls, nudgedOffBeach: nudged };
+  const townM = townIdx.length / 6, countryM = countryIdx.length / 6;
+  const info = { town: townM | 0, country: countryM | 0, returnDrawn: drawSeg.extra, apronPave: paveN, apronLawn: lawnN, dirt: dirt.info, dirtCalls, nudgedOffBeach: nudged };
   console.log('Coast road:', JSON.stringify(info));
   if (typeof window !== 'undefined') window._coastRoad = info;
   return info;
@@ -375,21 +404,22 @@ function makeDirtTexture(widthM, lenM, withNoise = false) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const u = x / W;
     const m = (np(x, y) - 0.5) * 1.0 + (nf(x, y) - 0.5) * 0.45;
-    // Sunlit warm golden-ochre packed coastal sand/gravel track (Zwift coastal road feel)
-    let r = 228 + m * 16, gg = 198 + m * 16, b = 136 + m * 18;
-    // Subtle worn darker tire tracks
+    // Packed track, darker than the loose sand beside it so the riding line stays readable.
+    let r = 156 + m * 14, gg = 122 + m * 12, b = 78 + m * 10;
+    // Worn darker tire tracks
     for (const tx of [0.33, 0.67]) {
       const wob = (wb(0, y) - 0.5) * 0.04;
       const k = Math.exp(-Math.pow((u - tx - wob) / 0.075, 2));
-      r -= k * 20; gg -= k * 20; b -= k * 16;
+      r -= k * 28; gg -= k * 24; b -= k * 18;
     }
-    // Slight lighter sunlit crown in center
+    // Slight lighter crown in the centre of the track
     const kc = Math.exp(-Math.pow((u - 0.5) / 0.06, 2));
-    r += kc * 8; gg += kc * 7; b += kc * 5;
-    // Soft feathered outer edges so track melts organically into sand & dunes
+    r += kc * 10; gg += kc * 8; b += kc * 5;
+    // Darker shoulders, short fade so the track edge stays visible on pale sand
     const de = Math.min(u, 1 - u);
-    const edgeNoise = (np(x * 0.6, y) - 0.5) * 0.06;
-    const edgeFade = Math.max(0, Math.min(1, (de + edgeNoise) / 0.11));
+    if (de < 0.08) { r -= 22; gg -= 18; b -= 12; }
+    const edgeNoise = (np(x * 0.6, y) - 0.5) * 0.04;
+    const edgeFade = Math.max(0, Math.min(1, (de + edgeNoise) / 0.045));
     const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
     const i = (y * W + x) * 4;
     D[i] = Math.min(255, Math.max(0, r));
@@ -495,9 +525,9 @@ function dirtMask(track, terrain, normals, pts, cum) {
   const cand = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const p = pts[i], km = (cum[i] - off) / 1000;
-    if (!DIRT_KM.some(([a, b]) => km >= a && km <= b)) continue;
     const [lat, lon] = terrain.toLL(p.x, p.z);
     if (inPort(lat, lon, 0.001) || (p.x - hx) ** 2 + (p.z - hz) ** 2 < 170 * 170) continue;
+    if (!DIRT_KM.some(([a, b]) => km >= a && km <= b)) continue;
     const [nx, nz] = normals[i]; let best = 0;
     for (const s of [1, -1]) { let c = 0; for (const t of [10, 16, 24, 34, 46]) if (coastal(terrain.classAt(p.x + nx * s * t, p.z + nz * s * t))) c++; best = Math.max(best, c); }
     if (best >= 2) cand[i] = 1;

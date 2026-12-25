@@ -1,6 +1,7 @@
 // Hero 3-story alpine finish chalet at Villard-Reculas + valley-side aerial arrival metadata.
 // Low-poly, merged by material with vertex colors (~5 draw calls) — fast on Intel HD 5500 (low preset).
 import * as THREE from 'three';
+import { clampOutsideVillageChalets } from './chalets.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // Geographic site of the finish chalet (downhill side of the finish road)
@@ -565,6 +566,17 @@ export function addFinishChalet(scene, track, terrain) {
   });
   // Reference height for arrival keyframes: chalet deck height (cy) rather than steep valley floor,
   // so camera elevation stays smooth and reliably frames the 3-story valley facade & village behind it.
+  // Finish road point in chalet-local axes, so the opening shot stays behind the rider.
+  const endDx = end.x - cx, endDz = end.z - cz;
+  const endLx = endDx * cosR - endDz * sinR;
+  const endLz = endDx * sinR + endDz * cosR;
+  const prevDx = prev.x - cx, prevDz = prev.z - cz;
+  let ax = endLx - (prevDx * cosR - prevDz * sinR);
+  let az = endLz - (prevDx * sinR + prevDz * cosR);
+  const al = Math.hypot(ax, az) || 1;
+  ax /= al; az /= al;
+  const roadL = Math.hypot(endLx, endLz) || 1;
+  const ox = endLx / roadL, oz = endLz / roadL; // from the chalet toward the finish road
   const home = {
     x: cx, y: cy, z: cz, rot,
     hasIntro: false,
@@ -578,16 +590,70 @@ export function addFinishChalet(scene, track, terrain) {
       return Math.max(cy - 6.0, terrain.heightAt(p.x, p.z));
     },
     // [t (scaled to 7s base), [lx, dyAboveGroundAt, lz], [lookLx, lookDy, lookLz]]
-    // Starts from chase camera on the road (-Z), arcs around +X flank over the roof,
-    // and sweeps gracefully across the valley side (+Z) framing the 3-story facade + village!
+    // Open on the rider, then pull back on the road side and around the valley flank.
+    // Every key stays outside the chalet; the path is linear so it cannot cut a corner through the roof.
     arrivalKeys: [
-      [1.8, [22, 11.5, -6], [0, 3.5, 0]],
-      [4.5, [15, 7.5, 30], [0.5, 3.2, 2]],
-      [7.0, [-14, 9.5, 35], [1.0, 3.8, 0]],
-    ],
+    [1.15, [endLx - ax * 11 + ox * 1.6, 3.7, endLz - az * 11 + oz * 1.6], [endLx, 1.45, endLz]],
+    [2.5, [endLx - ax * 16 + ox * 7.5, 8.4, endLz - az * 16 + oz * 7.5], [endLx * 0.35, 2.6, endLz * 0.35]],
+    [4.0, [-22, 11.2, 6], [0, 3.1, 0]],
+    [5.5, [-18, 12.0, 22], [0.2, 3.4, 1]],
+    [7.0, [-12, 12.6, 34], [0.4, 3.5, 0]],
+  ],
+    cutArrival: true,
+    linearArrival: true,
   };
   terrain.home = home;
 
+  // Camera keep-out: body, eaves, terrace and roof. Local axes match the mesh.
+  home.clampCamera = (pos) => {
+    clampOutsideFinishChalet(pos, { x: cx, y: cy, z: cz, rot }, 1.85);
+    if (typeof window !== 'undefined') clampOutsideVillageChalets(pos, window._villageChalets, 2.15);
+  };
+
   console.log(`Finish chalet built (3-story Oisans hero, 5 draw calls) at (${cx.toFixed(1)}, ${cy.toFixed(1)}, ${cz.toFixed(1)})`);
   return { x: cx, y: cy, z: cz, rot, home };
+}
+
+// Body ±5.3 / ±5.6, terrace to +11.1, front roof to +7.95, parking deck to z=-11.6, ridge and chimney to ~+6.0.
+const FINISH_KEEP = { minX: -9.1, maxX: 13.3, minZ: -13.0, maxZ: 9.15, minY: -11.2, maxY: 7.15 };
+
+export function finishChaletInside(pos, chalet, pad = 1.15) {
+  if (!pos || !chalet) return false;
+  const cosR = Math.cos(chalet.rot), sinR = Math.sin(chalet.rot);
+  const dx = pos.x - chalet.x, dz = pos.z - chalet.z;
+  const lx = dx * cosR - dz * sinR;
+  const lz = dx * sinR + dz * cosR;
+  const ly = pos.y - chalet.y;
+  const minX = FINISH_KEEP.minX - pad, maxX = FINISH_KEEP.maxX + pad;
+  const minZ = FINISH_KEEP.minZ - pad, maxZ = FINISH_KEEP.maxZ + pad;
+  const minY = FINISH_KEEP.minY, maxY = FINISH_KEEP.maxY + pad;
+  return lx > minX && lx < maxX && lz > minZ && lz < maxZ && ly > minY && ly < maxY;
+}
+
+// Push a camera position out of the finish-chalet volume (same role as the ground floor).
+export function clampOutsideFinishChalet(pos, chalet, pad = 1.15) {
+  if (!pos || !chalet) return pos;
+  const cosR = Math.cos(chalet.rot), sinR = Math.sin(chalet.rot);
+  const dx = pos.x - chalet.x, dz = pos.z - chalet.z;
+  let lx = dx * cosR - dz * sinR;
+  let lz = dx * sinR + dz * cosR;
+  let ly = pos.y - chalet.y;
+  // Body, eaves, terrace (+X to 11.1), roof overhang, and the volume under the roof.
+  const minX = FINISH_KEEP.minX - pad, maxX = FINISH_KEEP.maxX + pad;
+  const minZ = FINISH_KEEP.minZ - pad, maxZ = FINISH_KEEP.maxZ + pad;
+  const minY = FINISH_KEEP.minY, maxY = FINISH_KEEP.maxY + pad;
+  if (lx <= minX || lx >= maxX || lz <= minZ || lz >= maxZ || ly <= minY || ly >= maxY) return pos;
+  // Leave sideways. Rising onto the roof still puts the camera inside the silhouette.
+  const exits = [
+    { d: lx - minX, apply: () => { lx = minX; } },
+    { d: maxX - lx, apply: () => { lx = maxX; } },
+    { d: lz - minZ, apply: () => { lz = minZ; } },
+    { d: maxZ - lz, apply: () => { lz = maxZ; } },
+  ];
+  exits.sort((a, b) => a.d - b.d);
+  exits[0].apply();
+  pos.x = chalet.x + lx * cosR + lz * sinR;
+  pos.z = chalet.z - lx * sinR + lz * cosR;
+  pos.y = chalet.y + ly;
+  return pos;
 }
