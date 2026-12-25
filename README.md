@@ -23,11 +23,11 @@ Choose between two real GPS routes:
 1. **Open the game** in Chrome or Edge: [https://velo.cogtoto.dev/](https://velo.cogtoto.dev/)
 2. **Enter your FTP** (Functional Threshold Power)
 3. **Choose your route** (Villard-Reculas or Normandy)
-4. **Connect your HomeTrainer** via Bluetooth (supports FTMS, Cycling Power, and Cadence/Speed sensors), or use the Android companion app to relay sensors from your phone
+4. **Connect your HomeTrainer** via Bluetooth (supports FTMS, Cycling Power, and Cadence/Speed sensors), or use the companion app to relay sensors from your phone
 5. **Use +/− buttons** to shift gears during your ride
 6. **Press Stop** when finished to see your ride summary
 
-The game is a web application. There is no Android build of the game. The Android companion app remains available separately (`companion/`).
+Web app: [https://velo.cogtoto.dev/](https://velo.cogtoto.dev/). Companion app: see `companion/`.
 
 ## Features
 
@@ -49,10 +49,10 @@ npm run dev          # Development server
 npm run build        # Production build
 ```
 
-Companion Android build: see `companion/README.md`.
+Companion app: see `companion/README.md`.
 
 ## Credits
 
 - Terrain data: AWS Terrain Tiles (Terrarium RGB, z13)
 - Routes: Real Strava GPX recordings
-- Built with Three.js, Vite, Capacitor 7
+- Web app built with Three.js and Vite
