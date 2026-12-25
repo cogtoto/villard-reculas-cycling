@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  Language: French
+  All artifacts must be written in French.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Produit : simulateur de vélo d'intérieur, web et Android, trois parcours (Villard-Reculas, Normandie Grand-Camp, Pornichet – Le Croisic).
+  Branche de vérité actuelle : release/v0.5.76. `main` n'est pas le produit tant que cette divergence n'est pas corrigée. Un changement OpenSpec part de la branche de vérité et y revient.
+  Surfaces : jeu, compagnon, relais. Une exigence dit quelle surface est concernée.
+  Vérification : un changement visible dans le jeu se vérifie dans le navigateur, sur le parcours concerné, pas seulement par une capture. Le home trainer réel se déclare non vérifié s'il n'a pas été branché.
+  Ne pas traiter comme des specs : V0*_REPORT.md, RELEASE_NOTES_*, VILLAGE_SIGNS_ISSUE.md.
+  Les specs décrivent le comportement voulu. Un défaut connu se note comme écart, pas comme exigence, sauf décision explicite de le conserver.
+
+rules:
+  proposal:
+    - Dire ce qui est hors scope, et la surface concernée (web, APK jeu, compagnon, relais).
+  specs:
+    - Un comportement par exigence ; chaque scénario est observable.
+  tasks:
+    - Chaque tâche de comportement visible indique comment on la vérifie. Pour l'interface, une vérification navigateur. Pour le TCX ou la physique, la commande ou le test existant quand il y en a un.
+
+operations:
+  apply:
+    guidance:
+      - Ne pas marquer une tâche visible terminée sans la vérification annoncée.
+
+skillsScope: project
