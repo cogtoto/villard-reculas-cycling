@@ -231,16 +231,30 @@ export function detectRampTestFailure(workout, recentPowerSamples, recentCadence
   return { shouldPrompt: false };
 }
 
-// Calculate estimated FTP from best 1-minute power (75% of best)
-export function calculateEstimatedFTP(powerHistory) {
-  if (powerHistory.length < 60) return null;
-  
+// Best average power over any complete 60-second window.
+// `samples` is about one actual-power reading per second, covering the whole test.
+function bestMinuteAverage(samples) {
+  if (!samples || samples.length < 60) return null;
+
   let bestMinute = 0;
-  for (let i = 0; i <= powerHistory.length - 60; i++) {
-    const minuteAvg = powerHistory.slice(i, i + 60).reduce((sum, p) => sum + p, 0) / 60;
-    bestMinute = Math.max(bestMinute, minuteAvg);
+  for (let i = 0; i <= samples.length - 60; i++) {
+    let sum = 0;
+    for (let j = 0; j < 60; j++) sum += samples[i + j] || 0;
+    bestMinute = Math.max(bestMinute, sum / 60);
   }
-  
+
+  return bestMinute;
+}
+
+export function calculateBestMinutePower(samples) {
+  const bestMinute = bestMinuteAverage(samples);
+  return bestMinute == null ? null : Math.round(bestMinute);
+}
+
+// Estimated FTP: 75% of the best true minute. Null if no complete minute exists.
+export function calculateEstimatedFTP(samples) {
+  const bestMinute = bestMinuteAverage(samples);
+  if (bestMinute == null) return null;
   return Math.round(bestMinute * 0.75);
 }
 
