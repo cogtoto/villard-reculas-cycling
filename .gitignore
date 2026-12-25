@@ -23,8 +23,8 @@ Thumbs.db
 .env.local
 .env.*.local
 
-# Android (handled by android/.gitignore)
-# Built application files are already ignored in android/.gitignore
+# Android companion (handled by companion/android/.gitignore)
+# Built application files are already ignored in companion/android/.gitignore
 
 # Cloudflare relay (local dev state)
 .wrangler/

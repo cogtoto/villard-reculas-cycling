@@ -5,7 +5,7 @@ context: |
   All artifacts must be written in French.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-  Produit : simulateur de vélo d'intérieur, web et Android, trois parcours (Villard-Reculas, Normandie Grand-Camp, Pornichet – Le Croisic).
+  Produit : simulateur de vélo d'intérieur, web, plus le companion Android, trois parcours (Villard-Reculas, Normandie Grand-Camp, Pornichet – Le Croisic).
   Branche de vérité actuelle : release/v0.5.76. `main` n'est pas le produit tant que cette divergence n'est pas corrigée. Un changement OpenSpec part de la branche de vérité et y revient.
   Surfaces : jeu, compagnon, relais. Une exigence dit quelle surface est concernée.
   Vérification : un changement visible dans le jeu se vérifie dans le navigateur, sur le parcours concerné, pas seulement par une capture. Le home trainer réel se déclare non vérifié s'il n'a pas été branché.
